@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -35,43 +36,54 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
+    private lateinit var bar: LinearLayout
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingUri: Uri? = null
     private var pendingHolder = false
+    private var external = false
+    private var resumeOnStart = false
     private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
 
     private var rotMode = 0
-    private val rotNames = arrayOf("Auto rotate", "Portrait", "Landscape")
-
-    // ===== NAYA: video khatam hone par options =====
-    private val endNames = arrayOf(
-        "Agli video khud chale",
-        "Ruk jaye (pause)",
-        "Wahi video dobara chale"
-    )
-    // ===== NAYA khatam =====
 
     private var mode = 0
     private var seekMs = 0L
     private var volAcc = 0f
     private val hideHud = Runnable { hud.visibility = View.GONE }
+    private val hideBar = Runnable {
+        if (controller?.isPlaying == true) bar.visibility = View.GONE
+    }
 
+    private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    // ===== Buttons ka andaaz yahan se badlein =====
     private fun mkBtn(label: String, action: () -> Unit): Button {
         val b = Button(this)
         b.text = label
         b.setAllCaps(false)
-        b.textSize = 13f
+        b.textSize = 13f                       // lafz ka size
+        b.setTextColor(Color.WHITE)            // lafz ka rang
         b.minWidth = 0
         b.minimumWidth = 0
-        b.setPadding(dp(10), 0, dp(10), 0)
+        b.minHeight = 0
+        b.minimumHeight = 0
+        b.setPadding(dp(12), dp(8), dp(12), dp(8))
+        val bg = GradientDrawable()
+        bg.cornerRadius = dp(20).toFloat()     // kone kitne gol hon
+        bg.setColor(0xAA202020.toInt())        // button ka rang (AA = halka sa transparent)
+        bg.setStroke(dp(1), 0x55FFFFFF)        // kinara
+        b.background = bg
+        val lp = LinearLayout.LayoutParams(-2, -2)
+        lp.setMargins(dp(4), 0, dp(4), 0)
+        b.layoutParams = lp
         b.setOnClickListener { action() }
         return b
     }
+    // ===== Buttons ka andaaz khatam =====
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,13 +103,15 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        val bar = LinearLayout(this)
+        bar = LinearLayout(this)
         bar.orientation = LinearLayout.HORIZONTAL
-        bar.addView(mkBtn("Gallery") { openGallery(false) })
-        bar.addView(mkBtn("Audio") { openGallery(true) })
+        bar.addView(mkBtn("🖼 " + t("gallery")) { openGallery(false, false) })
+        bar.addView(mkBtn("🎵 " + t("audio")) { openGallery(true, false) })
         bar.addView(mkBtn("⚙") { openSettings() })
-        bar.addView(mkBtn("File") { pickFile() })
-        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        bar.addView(mkBtn("📂 " + t("file")) { pickFile() })
+        val blp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
+        blp.setMargins(0, dp(6), dp(6), 0)
+        root.addView(bar, blp)
         setContentView(root)
 
         rotMode = prefs.getInt("rot", 0)
@@ -108,7 +122,18 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        uriFromIntent(intent)?.let { tryPersist(it); pendingUri = it }
+        if (savedInstanceState == null) {
+            val ext = uriFromIntent(intent)
+            if (ext != null) {
+                tryPersist(ext)
+                pendingUri = ext
+                external = true
+            } else if (prefs.getInt("startup", 0) == 1) {
+                resumeOnStart = true
+            } else {
+                openGallery(prefs.getString("lastKind", "v") == "a", true)
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -127,65 +152,66 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun openGallery(audioMode: Boolean) {
+    private fun openGallery(audioMode: Boolean, exitOnRoot: Boolean) {
         startActivityForResult(
-            Intent(this, GalleryActivity::class.java).putExtra("audio", audioMode), 101
+            Intent(this, GalleryActivity::class.java)
+                .putExtra("audio", audioMode)
+                .putExtra("exitOnRoot", exitOnRoot),
+            101
         )
+    }
+
+    private fun rotName(i: Int) = t(arrayOf("rot_auto", "rot_portrait", "rot_landscape")[i])
+
+    private fun choose(titleKey: String, names: Array<String>, cur: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(t(titleKey))
+            .setSingleChoiceItems(names, cur) { d, which ->
+                d.dismiss()
+                onPick(which)
+            }
+            .show()
     }
 
     private fun openSettings() {
         val grid = prefs.getBoolean("grid", false)
-        val end = prefs.getInt("end", 0)
+        val lang = prefs.getString("lang", "en")
         val items = arrayOf(
-            "Rotation: " + rotNames[rotMode],
-            "Gallery view: " + (if (grid) "Grid" else "List"),
-            "Video khatam hone par: " + endNames[end]   // NAYA
+            t("rotation") + ": " + rotName(rotMode),
+            t("view") + ": " + t(if (grid) "grid" else "list"),
+            t("on_end") + ": " + t("end" + prefs.getInt("end", 0)),
+            t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
+            t("language") + ": " + (if (lang == "ur") "اردو" else "English")
         )
         AlertDialog.Builder(this)
-            .setTitle("Settings")
+            .setTitle(t("settings"))
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> chooseRotation()
-                    1 -> chooseView()
-                    2 -> chooseEnd()   // NAYA
+                    0 -> choose("rotation", Array(3) { rotName(it) }, rotMode) {
+                        rotMode = it
+                        prefs.edit().putInt("rot", it).apply()
+                        applyRotation()
+                    }
+                    1 -> choose(
+                        "view", arrayOf(t("list"), t("grid")),
+                        if (grid) 1 else 0
+                    ) { prefs.edit().putBoolean("grid", it == 1).apply() }
+                    2 -> choose(
+                        "on_end", Array(3) { t("end$it") }, prefs.getInt("end", 0)
+                    ) { prefs.edit().putInt("end", it).apply() }
+                    3 -> choose(
+                        "startup", Array(2) { t("start$it") }, prefs.getInt("startup", 0)
+                    ) { prefs.edit().putInt("startup", it).apply() }
+                    4 -> choose(
+                        "language", arrayOf("English", "اردو"),
+                        if (lang == "ur") 1 else 0
+                    ) {
+                        prefs.edit().putString("lang", if (it == 1) "ur" else "en").apply()
+                        recreate()
+                    }
                 }
             }
-            .setNegativeButton("Band karein", null)
-            .show()
-    }
-
-    // ===== NAYA: video khatam hone par ka dialog =====
-    private fun chooseEnd() {
-        AlertDialog.Builder(this)
-            .setTitle("Video khatam hone par")
-            .setSingleChoiceItems(endNames, prefs.getInt("end", 0)) { d, which ->
-                prefs.edit().putInt("end", which).apply()
-                d.dismiss()
-            }
-            .show()
-    }
-    // ===== NAYA khatam =====
-
-    private fun chooseRotation() {
-        AlertDialog.Builder(this)
-            .setTitle("Rotation")
-            .setSingleChoiceItems(rotNames, rotMode) { d, which ->
-                rotMode = which
-                prefs.edit().putInt("rot", rotMode).apply()
-                applyRotation()
-                d.dismiss()
-            }
-            .show()
-    }
-
-    private fun chooseView() {
-        val cur = if (prefs.getBoolean("grid", false)) 1 else 0
-        AlertDialog.Builder(this)
-            .setTitle("Gallery view")
-            .setSingleChoiceItems(arrayOf("List", "Grid"), cur) { d, which ->
-                prefs.edit().putBoolean("grid", which == 1).apply()
-                d.dismiss()
-            }
+            .setNegativeButton(t("close"), null)
             .show()
     }
 
@@ -202,11 +228,24 @@ class MainActivity : Activity() {
         if (on) window.addFlags(f) else window.clearFlags(f)
     }
 
+    private fun showUi() {
+        playerView.showController()
+        bar.visibility = View.VISIBLE
+        main.removeCallbacks(hideBar)
+        if (controller?.isPlaying == true) main.postDelayed(hideBar, 3000)
+    }
+
+    private fun hideUi() {
+        playerView.hideController()
+        bar.visibility = View.GONE
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         uriFromIntent(intent)?.let {
             tryPersist(it)
+            external = true
             if (controller != null) play(it) else pendingUri = it
         }
     }
@@ -221,7 +260,12 @@ class MainActivity : Activity() {
             controller = c
             playerView.player = c
             c.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) { keepOn(isPlaying) }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    keepOn(isPlaying)
+                    main.removeCallbacks(hideBar)
+                    if (isPlaying) main.postDelayed(hideBar, 3000)
+                    else bar.visibility = View.VISIBLE
+                }
             })
             keepOn(c.isPlaying)
             val p = pendingUri
@@ -230,7 +274,8 @@ class MainActivity : Activity() {
                 playFromHolder()
             } else if (p != null) {
                 play(p); pendingUri = null
-            } else if (c.mediaItemCount == 0) {
+            } else if (resumeOnStart && c.mediaItemCount == 0) {
+                resumeOnStart = false
                 restorePlayback(this, c)
             }
         }, { r -> main.post(r) })
@@ -241,6 +286,16 @@ class MainActivity : Activity() {
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
         super.onStop()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        controller?.pause()
+        if (external) {
+            super.onBackPressed()
+            return
+        }
+        openGallery(prefs.getString("lastKind", "v") == "a", true)
     }
 
     private fun pickFile() {
@@ -257,12 +312,14 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (requestCode == 101 && resultCode == RESULT_OK) {
+            external = false
             if (controller != null) playFromHolder() else pendingHolder = true
         }
 
         if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
             val u = data.data!!
             tryPersist(u)
+            external = false
             if (controller != null) play(u) else pendingUri = u
         }
     }
@@ -296,7 +353,7 @@ class MainActivity : Activity() {
             override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; return true }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (playerView.isControllerFullyVisible) playerView.hideController() else playerView.showController()
+                if (bar.visibility == View.VISIBLE && playerView.isControllerFullyVisible) hideUi() else showUi()
                 return true
             }
 
@@ -312,7 +369,7 @@ class MainActivity : Activity() {
                         val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
                         lp.screenBrightness = (cur + dy / h * 1.2f).coerceIn(0.01f, 1f)
                         window.attributes = lp
-                        show("Brightness: ${(lp.screenBrightness * 100).toInt()}%")
+                        show(t("brightness") + ": ${(lp.screenBrightness * 100).toInt()}%")
                     }
                     2 -> {
                         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -323,7 +380,7 @@ class MainActivity : Activity() {
                             audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
                             volAcc -= steps
                         }
-                        show("Volume: ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/$max")
+                        show(t("volume") + ": ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/$max")
                     }
                     3 -> {
                         seekMs += (-dx * 60).toLong()
