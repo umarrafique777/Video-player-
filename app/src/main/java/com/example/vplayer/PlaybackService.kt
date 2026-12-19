@@ -276,6 +276,37 @@ fun restorePlayback(ctx: Context, p: Player): Boolean {
     }
 }
 
+// ===== Har video ki alag jagah yaad rakhna (resume) =====
+
+private const val POS_FILE = "vp_pos"
+
+fun getVideoPos(ctx: Context, uri: String): Long =
+    ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE).getLong(uri, 0L)
+
+fun putVideoPos(ctx: Context, uri: String, pos: Long) {
+    val sp = ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE)
+    val e = sp.edit()
+    if (sp.all.size > 500) e.clear()   // list had na barhe
+    e.putLong(uri, pos).apply()
+}
+
+fun clearVideoPos(ctx: Context, uri: String) {
+    ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE).edit().remove(uri).apply()
+}
+
+// Maujooda video ki jagah save karo. Khatam hone ke qareeb ho to mita do (agli dafa shuru se chale).
+fun saveVideoPos(ctx: Context, p: Player) {
+    val uri = p.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+    val pos = p.currentPosition
+    val dur = p.duration
+    if (p.playbackState == Player.STATE_ENDED || (dur > 0 && pos > dur - 10000)) {
+        clearVideoPos(ctx, uri)
+        return
+    }
+    if (pos < 5000) return
+    putVideoPos(ctx, uri, pos)
+}
+
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var exo: ExoPlayer? = null
@@ -284,7 +315,10 @@ class PlaybackService : MediaSessionService() {
     // Video chalte waqt har 5 second baad jagah save hoti hai
     private val saver = object : Runnable {
         override fun run() {
-            exo?.let { savePlayback(this@PlaybackService, it) }
+            exo?.let {
+                savePlayback(this@PlaybackService, it)
+                saveVideoPos(this@PlaybackService, it)
+            }
             h.postDelayed(this, 5000)
         }
     }
@@ -318,11 +352,31 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 h.removeCallbacks(saver)
                 if (isPlaying) h.postDelayed(saver, 5000)
-                else savePlayback(this@PlaybackService, player)
+                else {
+                    savePlayback(this@PlaybackService, player)
+                    saveVideoPos(this@PlaybackService, player)
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 savePlayback(this@PlaybackService, player)
+            }
+
+            // Video badalne par purani video ki jagah save hoti hai.
+            // Khud khatam ho kar agli chali ho to purani ki jagah mit jati hai.
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                val o = oldPosition.mediaItem?.localConfiguration?.uri?.toString() ?: return
+                val n = newPosition.mediaItem?.localConfiguration?.uri?.toString()
+                if (o == n) return
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    clearVideoPos(this@PlaybackService, o)
+                } else if (oldPosition.positionMs >= 5000) {
+                    putVideoPos(this@PlaybackService, o, oldPosition.positionMs)
+                }
             }
         })
 
@@ -341,6 +395,7 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         session?.player?.let { p ->
             savePlayback(this, p)
+            saveVideoPos(this, p)
             p.pause()
         }
         stopSelf()
@@ -351,6 +406,7 @@ class PlaybackService : MediaSessionService() {
         getSharedPreferences("vp", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefListener)
         session?.run {
             savePlayback(this@PlaybackService, player)
+            saveVideoPos(this@PlaybackService, player)
             player.release()
             release()
         }
