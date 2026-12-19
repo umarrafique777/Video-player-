@@ -14,6 +14,80 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
+object Lang {
+    private val en = mapOf(
+        "gallery" to "Gallery",
+        "audio" to "Audio",
+        "file" to "File",
+        "settings" to "Settings",
+        "close" to "Close",
+        "rotation" to "Rotation",
+        "rot_auto" to "Auto rotate",
+        "rot_portrait" to "Portrait",
+        "rot_landscape" to "Landscape",
+        "view" to "Gallery view",
+        "list" to "List",
+        "grid" to "Grid",
+        "on_end" to "When video ends",
+        "end0" to "Play next automatically",
+        "end1" to "Pause",
+        "end2" to "Repeat same video",
+        "language" to "Language",
+        "startup" to "On app start",
+        "start0" to "Open gallery",
+        "start1" to "Resume last video",
+        "video_gallery" to "Video Gallery",
+        "audio_title" to "Audio",
+        "video_unit" to "videos",
+        "audio_unit" to "audio files",
+        "perm_needed" to "Permission is needed to show your files.",
+        "open_settings" to "Open settings",
+        "nothing" to "Nothing found",
+        "brightness" to "Brightness",
+        "volume" to "Volume"
+    )
+
+    private val ur = mapOf(
+        "gallery" to "گیلری",
+        "audio" to "آڈیو",
+        "file" to "فائل",
+        "settings" to "سیٹنگز",
+        "close" to "بند کریں",
+        "rotation" to "اسکرین گھمانا",
+        "rot_auto" to "خودکار",
+        "rot_portrait" to "عمودی",
+        "rot_landscape" to "افقی",
+        "view" to "گیلری کا انداز",
+        "list" to "فہرست",
+        "grid" to "گرڈ",
+        "on_end" to "ویڈیو ختم ہونے پر",
+        "end0" to "اگلی خود چلے",
+        "end1" to "رک جائے",
+        "end2" to "وہی ویڈیو دوبارہ چلے",
+        "language" to "زبان",
+        "startup" to "ایپ کھولنے پر",
+        "start0" to "گیلری کھلے",
+        "start1" to "آخری ویڈیو دوبارہ چلے",
+        "video_gallery" to "ویڈیو گیلری",
+        "audio_title" to "آڈیو",
+        "video_unit" to "ویڈیوز",
+        "audio_unit" to "آڈیو فائلیں",
+        "perm_needed" to "آپ کی فائلیں دکھانے کے لیے اجازت درکار ہے۔",
+        "open_settings" to "سیٹنگز کھولیں",
+        "nothing" to "کچھ نہیں ملا",
+        "brightness" to "روشنی",
+        "volume" to "آواز"
+    )
+
+    fun get(ctx: Context, key: String): String {
+        val l = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE).getString("lang", "en")
+        val m = if (l == "ur") ur else en
+        return m[key] ?: en[key] ?: key
+    }
+}
+
+fun tr(ctx: Context, key: String): String = Lang.get(ctx, key)
+
 fun makeItem(uri: String, title: String?): MediaItem {
     val md = MediaMetadata.Builder()
     if (!title.isNullOrEmpty()) md.setTitle(title)
@@ -69,7 +143,6 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var exo: ExoPlayer? = null
 
-    // ===== NAYA: "video khatam hone par" setting =====
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "end") applyEnd()
     }
@@ -80,7 +153,6 @@ class PlaybackService : MediaSessionService() {
         p.setPauseAtEndOfMediaItems(m == 1)
         p.setRepeatMode(if (m == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
     }
-    // ===== NAYA khatam =====
 
     override fun onCreate() {
         super.onCreate()
@@ -96,13 +168,23 @@ class PlaybackService : MediaSessionService() {
             .build()
         exo = player
 
+        // Pause hone par ya video badalne par haal save hota hai
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) savePlayback(this@PlaybackService, player)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                savePlayback(this@PlaybackService, player)
+            }
+        })
+
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
 
-        // NAYA
         applyEnd()
         getSharedPreferences("vp", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefListener)
     }
