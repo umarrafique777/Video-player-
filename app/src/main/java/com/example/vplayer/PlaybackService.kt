@@ -13,7 +13,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.window.OnBackInvokedCallback
@@ -57,7 +59,10 @@ object Lang {
         "open_settings" to "Open settings",
         "nothing" to "Nothing found",
         "brightness" to "Brightness",
-        "volume" to "Volume"
+        "volume" to "Volume",
+        "bright_mode" to "Brightness mode",
+        "bright_auto" to "Auto (system)",
+        "bright_manual" to "Manual (swipe)"
     )
 
     private val ur = mapOf(
@@ -89,7 +94,10 @@ object Lang {
         "open_settings" to "سیٹنگز کھولیں",
         "nothing" to "کچھ نہیں ملا",
         "brightness" to "روشنی",
-        "volume" to "آواز"
+        "volume" to "آواز",
+        "bright_mode" to "روشنی کا انداز",
+        "bright_auto" to "خودکار (سسٹم)",
+        "bright_manual" to "دستی (سوائپ)"
     )
 
     fun get(ctx: Context, key: String): String {
@@ -156,6 +164,25 @@ fun applyRotation(act: Activity) {
     }
 }
 
+// Phone ki maujooda (system) brightness, 0.0 se 1.0 ke darmiyan
+fun sysBrightness(ctx: Context): Float = try {
+    (Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f)
+        .coerceIn(0.01f, 1f)
+} catch (_: Exception) {
+    0.5f
+}
+
+// Auto mode: phone ki apni (adaptive/auto) brightness chalti hai.
+// Manual mode: swipe se set ki hui brightness lagti hai.
+fun applyBrightness(act: Activity) {
+    val sp = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
+    val lp = act.window.attributes
+    lp.screenBrightness = if (sp.getInt("bright", 0) == 1)
+        sp.getFloat("bval", 0.5f).coerceIn(0.01f, 1f)
+    else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    act.window.attributes = lp
+}
+
 // Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang") chalta hai.
 fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val prefs = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
@@ -175,12 +202,14 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val rot = prefs.getInt("rot", 0)
     val grid = prefs.getBoolean("grid", false)
     val lang = prefs.getString("lang", "en")
+    val bm = prefs.getInt("bright", 0)
     val items = arrayOf(
         t("rotation") + ": " + rotName(rot),
         t("view") + ": " + t(if (grid) "grid" else "list"),
         t("on_end") + ": " + t("end" + prefs.getInt("end", 0)),
         t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
-        t("language") + ": " + (if (lang == "ur") "اردو" else "English")
+        t("language") + ": " + (if (lang == "ur") "اردو" else "English"),
+        t("bright_mode") + ": " + t(if (bm == 1) "bright_manual" else "bright_auto")
     )
     AlertDialog.Builder(act)
         .setTitle(t("settings"))
@@ -205,6 +234,12 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
                 4 -> choose("language", arrayOf("English", "اردو"), if (lang == "ur") 1 else 0) {
                     prefs.edit().putString("lang", if (it == 1) "ur" else "en").apply()
                     onChanged("lang")
+                }
+                5 -> choose("bright_mode", arrayOf(t("bright_auto"), t("bright_manual")), bm) {
+                    val e = prefs.edit().putInt("bright", it)
+                    if (it == 1) e.putFloat("bval", sysBrightness(act))
+                    e.apply()
+                    onChanged("bright")
                 }
             }
         }
