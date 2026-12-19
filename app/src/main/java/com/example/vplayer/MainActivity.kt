@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
@@ -16,6 +17,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
@@ -26,12 +29,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.abs
@@ -87,22 +92,39 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Screen fit ka icon (VLC jaisa): neeche wali patti mein, settings gear ke saath.
-        // Ek dafa dabayein = agla tareeqa. Der tak dabayein = poori list.
-        // Sirf tab nazar aata hai jab player ke buttons nazar aa rahe hon.
+        // Screen fit ka icon (VLC jaisa). Ek dafa dabayein = agla tareeqa.
+        // Der tak dabayein = poori list.
+        // Ye icon player ke apne neeche wale buttons (settings gear ke baayen) ke andar lagta hai,
+        // is liye wo bilkul unhi ke saath aata aur jata hai.
         resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
-        aspectBtn = AspectIcon(this)
-        val sz = dp(38)
-        val alp = FrameLayout.LayoutParams(sz, sz, Gravity.BOTTOM or Gravity.END)
-        alp.setMargins(0, 0, dp(52), -dp(3))
-        root.addView(aspectBtn, alp)
-        aspectBtn.setOnClickListener { cycleAspect() }
-        aspectBtn.setOnLongClickListener { showAspectMenu(); true }
+        val icon = AspectIcon(this)
+        aspectBtn = icon
+        icon.setOnClickListener { cycleAspect() }
+        icon.setOnLongClickListener { showAspectMenu(); true }
+        var inside = false
+        try {
+            val basic = findV("exo_basic_controls") as? ViewGroup
+            if (basic != null) {
+                val ilp = LinearLayout.LayoutParams(dp(44), dp(44))
+                ilp.gravity = Gravity.CENTER_VERTICAL
+                basic.addView(icon, 0, ilp)
+                inside = true
+            }
+        } catch (_: Exception) {
+        }
+        if (!inside) {
+            // Agar player ki shakal alag ho to purane tareeqe se oopar chipka do
+            val alp = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.BOTTOM or Gravity.END)
+            alp.setMargins(0, 0, dp(52), -dp(3))
+            root.addView(icon, alp)
+        }
         applyResize()
-        aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
-        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-            aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
-        })
+        if (!inside) {
+            aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
+            playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+                aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
+            })
+        }
 
         // Note: Gallery/Audio/Playlist/File buttons yahan (video ke upar) nahi hain.
         // Wo sirf home screen (GalleryActivity) par hain. Player se back dabane par home screen khulti hai.
@@ -153,25 +175,52 @@ class MainActivity : Activity() {
             // 2) Seek-bar (lambi line): neeche ki taraf. Chhota number = aur neeche.
             setBottomMargin(findV("exo_progress"), dp(20))
 
-            // 3) Beech wale bade buttons (peeche, -5, play/pause, +15, aage):
-            //    chhote karo (0.55 = 55%) aur neeche wali patti ki line mein le aao
+            // 3) Beech wale buttons (peeche, -5, play/pause, +15, aage):
+            //    thode bade (0.8 = 80%), halke (opacity 0.6), aur screen ke neeche wale
+            //    teesre hisse mein (seek-bar ke oopar)
             val cc = findV("exo_center_controls")
             if (cc != null) {
-                cc.scaleX = 0.55f
-                cc.scaleY = 0.55f
+                cc.scaleX = 0.8f
+                cc.scaleY = 0.8f
                 val lp = cc.layoutParams as? FrameLayout.LayoutParams
                 if (lp != null) {
                     lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                     cc.layoutParams = lp
                 }
-                // Buttons ka beech neeche wali patti ke beech (neeche se 16dp) par rakho
                 cc.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
-                    val want = dp(16) - (bottom - top) / 2
+                    // Har button ki opacity kam (poore group ki nahi, kyunki player usay khud badalta hai)
+                    if (v is ViewGroup) {
+                        for (i in 0 until v.childCount) v.getChildAt(i).alpha = 0.6f
+                    }
+                    // Neeche ke teesre hisse ka beech = screen ki oonchai ka 1/6 (kam az kam 80dp,
+                    // taake landscape mein seek-bar se na takraye)
+                    val parentH = (v.parent as? View)?.height ?: 0
+                    val centerFromBottom = maxOf(parentH / 6, dp(80))
+                    val want = centerFromBottom - (bottom - top) / 2
                     v.post { setBottomMargin(v, want) }
                 }
             }
+
+            // 4) Settings (gear) ka popup (Speed / Audio) neeche wali patti se oopar khule,
+            //    us par charhe nahi
+            liftSettingsPopup()
         } catch (_: Exception) {
             // Agar player ki andar ki shakal alag ho to bas default dikhega, crash nahi hoga
+        }
+    }
+
+    // Player ka andar ka "settingsWindowMargin" thoda barha kar popup oopar uthate hain.
+    // Agar player ki library mein ye naam na mile to kuch nahi hota (popup pehle jaisa khulta hai).
+    private fun liftSettingsPopup() {
+        try {
+            val id = resources.getIdentifier("exo_controller", "id", packageName)
+            val ctrl = if (id == 0) null else playerView.findViewById<View>(id)
+            if (ctrl is PlayerControlView) {
+                val f = PlayerControlView::class.java.getDeclaredField("settingsWindowMargin")
+                f.isAccessible = true
+                f.setInt(ctrl, f.getInt(ctrl) + dp(56))
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -325,7 +374,7 @@ class MainActivity : Activity() {
         uriFromIntent(intent)?.let {
             tryPersist(it)
             external = true
-            if (controller != null) play(it) else pendingUri = it
+            if (controller != null) playExternal(it) else pendingUri = it
         }
     }
 
@@ -366,7 +415,7 @@ class MainActivity : Activity() {
                 pendingHolder = false
                 playFromHolder()
             } else if (p != null) {
-                play(p); pendingUri = null
+                playExternal(p); pendingUri = null
             } else if (resumeOnStart) {
                 resumeOnStart = false
                 if (c.mediaItemCount == 0 && !restorePlayback(this, c)) {
@@ -424,6 +473,124 @@ class MainActivity : Activity() {
             setMediaItem(makeItem(uri.toString(), null), start)
             prepare(); play()
         }
+    }
+
+    // ===== Share / "Open with" se aayi video: uska poora folder queue mein daalo =====
+
+    private class Sib(val uris: List<String>, val names: List<String>, val index: Int)
+
+    private fun playExternal(uri: Uri) {
+        val sib = try {
+            findSiblings(uri)
+        } catch (_: Exception) {
+            null
+        }
+        if (sib == null || sib.uris.size < 2) {
+            play(uri)   // folder na mile ya sirf ek file ho to pehle jaisa
+            return
+        }
+        val c = controller ?: return
+        askNotif()
+        prefs.edit().putBoolean("resumePl", false).apply()
+        val items = sib.uris.mapIndexed { i, s -> makeItem(s, sib.names.getOrNull(i)) }
+        val start = getVideoPos(this, sib.uris[sib.index])
+        c.setMediaItems(items, sib.index, start)
+        c.prepare()
+        c.play()
+    }
+
+    // Jo file share hui, uska MediaStore mein id dhoondo, phir usi folder ki saari files do
+    private fun findSiblings(u: Uri): Sib? {
+        val s = u.toString()
+        val order = if (s.contains("/audio/")) listOf(true, false) else listOf(false, true)
+        for (isAud in order) {
+            val base = if (isAud) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val id = idOf(u, base, isAud)
+            if (id < 0) continue
+            val sel = bucketSelection(base, id) ?: continue
+            val sort = if (isAud) MediaStore.MediaColumns.DISPLAY_NAME + " ASC"
+            else MediaStore.MediaColumns.DATE_ADDED + " DESC"   // gallery jaisi tarteeb
+            val uris = ArrayList<String>()
+            val names = ArrayList<String>()
+            var idx = -1
+            contentResolver.query(
+                base,
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                sel.first, sel.second, sort
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val rid = c.getLong(0)
+                    if (rid == id) idx = uris.size
+                    uris.add(ContentUris.withAppendedId(base, rid).toString())
+                    names.add((c.getString(1) ?: "").substringBeforeLast('.'))
+                }
+            }
+            if (idx >= 0) return Sib(uris, names, idx)
+        }
+        return null
+    }
+
+    // Share hui file ka MediaStore id: seedha URI se, ya (doosri apps ke URI ho to) naam + size se
+    private fun idOf(u: Uri, base: Uri, isAud: Boolean): Long {
+        if (u.authority == "media") {
+            val last = u.lastPathSegment?.toLongOrNull()
+            if (last != null) return last
+        }
+        if (u.authority == "com.android.providers.media.documents") {
+            val doc = u.lastPathSegment ?: ""
+            val want = if (isAud) "audio:" else "video:"
+            if (doc.startsWith(want)) return doc.substringAfter(':').toLongOrNull() ?: -1L
+        }
+        var name: String? = null
+        var size = -1L
+        try {
+            contentResolver.query(
+                u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0)
+                    size = c.getLong(1)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val n = name ?: return -1L
+        contentResolver.query(
+            base, arrayOf(MediaStore.MediaColumns._ID),
+            MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.SIZE + "=?",
+            arrayOf(n, size.toString()), null
+        )?.use { c ->
+            if (c.moveToFirst()) return c.getLong(0)
+        }
+        return -1L
+    }
+
+    // Is file ka folder kaun sa hai (query ke liye shart)
+    @Suppress("DEPRECATION")
+    private fun bucketSelection(base: Uri, id: Long): Pair<String, Array<String>>? {
+        if (Build.VERSION.SDK_INT >= 29) {
+            contentResolver.query(
+                base, arrayOf(MediaStore.MediaColumns.BUCKET_ID),
+                MediaStore.MediaColumns._ID + "=?", arrayOf(id.toString()), null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    return Pair(MediaStore.MediaColumns.BUCKET_ID + "=?", arrayOf(c.getString(0)))
+                }
+            }
+        } else {
+            contentResolver.query(
+                base, arrayOf(MediaStore.MediaColumns.DATA),
+                MediaStore.MediaColumns._ID + "=?", arrayOf(id.toString()), null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val dir = (c.getString(0) ?: "").substringBeforeLast('/')
+                    val d = MediaStore.MediaColumns.DATA
+                    return Pair("$d LIKE ? AND $d NOT LIKE ?", arrayOf("$dir/%", "$dir/%/%"))
+                }
+            }
+        }
+        return null
     }
 
     // Gallery ya playlist se poori list chalana
