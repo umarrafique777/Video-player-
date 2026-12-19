@@ -19,7 +19,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -32,7 +31,6 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
-    private lateinit var bar: LinearLayout
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -47,16 +45,13 @@ class MainActivity : Activity() {
     private var mode = 0
     private var seekMs = 0L
     private var volAcc = 0f
+    private var fast = false          // true = dabaye rakhne par 2x speed chal rahi hai
     private val hideHud = Runnable { hud.visibility = View.GONE }
-    private val hideBar = Runnable {
-        if (controller?.isPlaying == true) bar.visibility = View.GONE
-    }
-
-    // Buttons neeche se kitni oopar hon (dp). Video ki seek-bar se na takraye is liye 100.
-    private val barBottomDp = 100
 
     private fun t(k: String) = tr(this, k)
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    // Gallery kis qism ki khule: "v" video, "a" audio, "p" playlist
+    private fun lastKind(): String = prefs.getString("lastKind", "v") ?: "v"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,17 +71,8 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Buttons ab NEECHE hain
-        bar = buildBar(
-            this,
-            onVideo = { openGallery(false, false) },
-            onAudio = { openGallery(true, false) },
-            onSettings = { openSettings() },
-            onFile = { pickFile() }
-        )
-        val blp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        blp.setMargins(0, 0, 0, dp(barBottomDp))
-        root.addView(bar, blp)
+        // Note: Gallery/Audio/Playlist/File buttons ab yahan (video ke upar) nahi hain.
+        // Wo sirf home screen (GalleryActivity) par hain. Player se back dabane par home screen khulti hai.
         setContentView(root)
 
         applyRotation(this)
@@ -100,10 +86,12 @@ class MainActivity : Activity() {
                 tryPersist(ext)
                 pendingUri = ext
                 external = true
-            } else if (prefs.getInt("startup", 0) == 1) {
+            } else if (prefs.getInt("startup", 0) == 1 || prefs.getBoolean("resumePl", false)) {
+                // Setting "Resume last video" ho, ya pichli dafa playlist chal rahi thi
+                // to wahin se dobara shuru karo
                 resumeOnStart = true
             } else {
-                openGallery(prefs.getString("lastKind", "v") == "a", true)
+                openGallery(lastKind(), true)
             }
         }
     }
@@ -121,7 +109,8 @@ class MainActivity : Activity() {
     private fun tryPersist(u: Uri) {
         try {
             contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 
     // Notification ki ijazat pehli dafa video chalne par poochi jati hai,
@@ -134,23 +123,13 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
-    private fun openGallery(audioMode: Boolean, exitOnRoot: Boolean) {
+    private fun openGallery(kind: String, exitOnRoot: Boolean) {
         startActivityForResult(
             Intent(this, GalleryActivity::class.java)
-                .putExtra("audio", audioMode)
+                .putExtra("kind", kind)
                 .putExtra("exitOnRoot", exitOnRoot),
             101
         )
-    }
-
-    private fun openSettings() {
-        showSettingsDialog(this) { k ->
-            when (k) {
-                "rot" -> applyRotation(this)
-                "bright" -> applyBrightness(this)
-                "lang" -> recreate()
-            }
-        }
     }
 
     private fun keepOn(on: Boolean) {
@@ -160,14 +139,10 @@ class MainActivity : Activity() {
 
     private fun showUi() {
         playerView.showController()
-        bar.visibility = View.VISIBLE
-        main.removeCallbacks(hideBar)
-        if (controller?.isPlaying == true) main.postDelayed(hideBar, 3000)
     }
 
     private fun hideUi() {
         playerView.hideController()
-        bar.visibility = View.GONE
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -199,9 +174,6 @@ class MainActivity : Activity() {
             c.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     keepOn(isPlaying)
-                    main.removeCallbacks(hideBar)
-                    if (isPlaying) main.postDelayed(hideBar, 3000)
-                    else bar.visibility = View.VISIBLE
                 }
             })
             keepOn(c.isPlaying)
@@ -214,13 +186,19 @@ class MainActivity : Activity() {
             } else if (resumeOnStart) {
                 resumeOnStart = false
                 if (c.mediaItemCount == 0 && !restorePlayback(this, c)) {
-                    openGallery(prefs.getString("lastKind", "v") == "a", true)
+                    openGallery(lastKind(), true)
                 }
             }
         }, { r -> main.post(r) })
     }
 
     override fun onStop() {
+        // Agar 2x speed chal rahi thi to normal kar do
+        if (fast) {
+            controller?.setPlaybackSpeed(1f)
+            fast = false
+            hud.visibility = View.GONE
+        }
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -228,28 +206,19 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    // Player se back: video ruk jaye aur gallery khule
+    // Player se back: video ruk jaye aur home screen (gallery / playlist) khule
     private fun handleBack() {
         controller?.pause()
         if (external) {
             finish()
             return
         }
-        openGallery(prefs.getString("lastKind", "v") == "a", true)
+        openGallery(lastKind(), true)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         handleBack()
-    }
-
-    private fun pickFile() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
-        }
-        startActivityForResult(i, 100)
     }
 
     @Deprecated("Deprecated in Java")
@@ -260,17 +229,12 @@ class MainActivity : Activity() {
             external = false
             if (controller != null) playFromHolder() else pendingHolder = true
         }
-
-        if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
-            val u = data.data!!
-            tryPersist(u)
-            external = false
-            if (controller != null) play(u) else pendingUri = u
-        }
     }
 
+    // Akeli file chalana (external ya File button se)
     private fun play(uri: Uri) {
         askNotif()
+        prefs.edit().putBoolean("resumePl", false).apply()
         val start = getVideoPos(this, uri.toString())   // pichli dafa jahan chhoda tha
         controller?.run {
             setMediaItem(makeItem(uri.toString(), null), start)
@@ -278,6 +242,7 @@ class MainActivity : Activity() {
         }
     }
 
+    // Gallery ya playlist se poori list chalana
     private fun playFromHolder() {
         val c = controller ?: return
         val u = PlaylistHolder.uris
@@ -303,12 +268,24 @@ class MainActivity : Activity() {
             override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; return true }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (bar.visibility == View.VISIBLE && playerView.isControllerFullyVisible) hideUi() else showUi()
+                if (playerView.isControllerFullyVisible) hideUi() else showUi()
                 return true
+            }
+
+            // Screen par kahin bhi dabaye rakhein: jab tak dabaya hai, 2x speed
+            override fun onLongPress(e: MotionEvent) {
+                val c = controller ?: return
+                if (!c.isPlaying) return
+                fast = true
+                c.setPlaybackSpeed(2f)
+                main.removeCallbacks(hideHud)
+                hud.text = "⏩ 2x"
+                hud.visibility = View.VISIBLE
             }
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 if (e1 == null) return false
+                if (fast) return true
                 val w = playerView.width.toFloat(); val h = playerView.height.toFloat()
                 if (mode == 0) {
                     mode = if (abs(dx) > abs(dy)) 3 else if (e1.x < w / 2) 1 else 2
@@ -348,6 +325,12 @@ class MainActivity : Activity() {
         playerView.setOnTouchListener { _, e ->
             det.onTouchEvent(e)
             if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) {
+                // Ungli hatate hi normal speed
+                if (fast) {
+                    controller?.setPlaybackSpeed(1f)
+                    fast = false
+                    hud.visibility = View.GONE
+                }
                 if (mode == 3 && seekMs != 0L) {
                     controller?.let { c ->
                         val dur = if (c.duration > 0) c.duration else Long.MAX_VALUE
