@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -12,12 +13,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.text.TextUtils
 import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.Button
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -42,10 +45,16 @@ class GalleryActivity : Activity() {
     private var current: String? = null
     private var isAudio = false
     private var grid = false
+    private var exitOnRoot = false
+    private var loaded = false
     private lateinit var header: TextView
+    private lateinit var denyBox: LinearLayout
+    private lateinit var listV: View
     private val pool = Executors.newFixedThreadPool(3)
     private val ui = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
 
+    private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun baseUri(): Uri =
@@ -124,10 +133,24 @@ class GalleryActivity : Activity() {
         }
     }
 
+    private fun permName(): String =
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (isAudio) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_MEDIA_VIDEO
+        } else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun hasPerm() = checkSelfPermission(permName()) == PackageManager.PERMISSION_GRANTED
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isAudio = intent.getBooleanExtra("audio", false)
-        grid = getSharedPreferences("vp", MODE_PRIVATE).getBoolean("grid", false)
+        exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
+        grid = prefs.getBoolean("grid", false)
+
+        requestedOrientation = when (prefs.getInt("rot", 0)) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -136,10 +159,27 @@ class GalleryActivity : Activity() {
         header = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 20f
-            text = if (isAudio) "Audio" else "Video Gallery"
+            text = if (isAudio) t("audio_title") else t("video_gallery")
             setPadding(dp(16), dp(16), dp(16), dp(12))
         }
         root.addView(header)
+
+        denyBox = LinearLayout(this)
+        denyBox.orientation = LinearLayout.VERTICAL
+        denyBox.gravity = Gravity.CENTER
+        denyBox.setPadding(dp(24), dp(24), dp(24), dp(24))
+        denyBox.visibility = View.GONE
+        denyBox.addView(TextView(this).apply {
+            text = tr(this@GalleryActivity, "perm_needed")
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+        })
+        denyBox.addView(Button(this).apply {
+            text = tr(this@GalleryActivity, "open_settings")
+            setOnClickListener { openAppSettings() }
+        })
+        root.addView(denyBox, LinearLayout.LayoutParams(-1, -2))
 
         if (grid) {
             val g = GridView(this)
@@ -148,32 +188,45 @@ class GalleryActivity : Activity() {
             g.verticalSpacing = dp(4)
             g.adapter = rowAdapter
             g.setOnItemClickListener { _, _, pos, _ -> onRow(rows[pos]) }
-            root.addView(g, LinearLayout.LayoutParams(-1, -1))
+            listV = g
         } else {
             val l = ListView(this)
             l.adapter = rowAdapter
             l.setOnItemClickListener { _, _, pos, _ -> onRow(rows[pos]) }
-            root.addView(l, LinearLayout.LayoutParams(-1, -1))
+            listV = l
         }
+        root.addView(listV, LinearLayout.LayoutParams(-1, -1))
         setContentView(root)
 
-        val perm = if (Build.VERSION.SDK_INT >= 33) {
-            if (isAudio) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_MEDIA_VIDEO
-        } else Manifest.permission.READ_EXTERNAL_STORAGE
-        if (checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) load()
-        else requestPermissions(arrayOf(perm), 7)
+        if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!loaded && hasPerm()) load()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) load()
-        else {
-            Toast.makeText(this, "Permission chahiye", Toast.LENGTH_LONG).show()
-            finish()
-        }
+        else showDenied()
+    }
+
+    private fun showDenied() {
+        denyBox.visibility = View.VISIBLE
+        listV.visibility = View.GONE
+    }
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        )
     }
 
     private fun load() {
+        loaded = true
+        denyBox.visibility = View.GONE
+        listV.visibility = View.VISIBLE
         all.clear()
         val bucketCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
         else MediaStore.MediaColumns.DATA
@@ -193,8 +246,15 @@ class GalleryActivity : Activity() {
                 all.add(Item(c.getLong(0), c.getString(1) ?: "file", b, c.getLong(3)))
             }
         }
-        if (all.isEmpty()) Toast.makeText(this, "Kuch nahi mila", Toast.LENGTH_LONG).show()
+        if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
         showFolders()
+
+        // Pichla folder yaad rakhna
+        val lf = prefs.getString("lastFolder", null)
+        val lk = prefs.getString("lastKind", "v")
+        if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) {
+            showItems(lf)
+        }
     }
 
     private fun fmt(ms: Long): String {
@@ -205,11 +265,11 @@ class GalleryActivity : Activity() {
 
     private fun showFolders() {
         current = null
-        header.text = if (isAudio) "Audio" else "Video Gallery"
+        header.text = if (isAudio) t("audio_title") else t("video_gallery")
         rows.clear()
         val groups = all.groupBy { it.bucket }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
         for ((b, l) in groups) {
-            rows.add(Row("📁 $b", "${l.size} " + (if (isAudio) "audio" else "video"), l[0], b))
+            rows.add(Row("📁 $b", "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit"), l[0], b))
         }
         rowAdapter.notifyDataSetChanged()
     }
@@ -231,13 +291,19 @@ class GalleryActivity : Activity() {
         PlaylistHolder.uris = list.map { ContentUris.withAppendedId(baseUri(), it.id).toString() }
         PlaylistHolder.names = list.map { it.name.substringBeforeLast('.') }
         PlaylistHolder.index = list.indexOfFirst { it.id == r.item.id }.coerceAtLeast(0)
+        prefs.edit()
+            .putString("lastFolder", cur)
+            .putString("lastKind", if (isAudio) "a" else "v")
+            .apply()
         setResult(RESULT_OK, Intent())
         finish()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (current != null) showFolders() else super.onBackPressed()
+        if (current != null) showFolders()
+        else if (exitOnRoot) finishAffinity()
+        else super.onBackPressed()
     }
 
     override fun onDestroy() {
