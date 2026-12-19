@@ -34,8 +34,17 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        session?.player?.let { p ->
+            val u = p.currentMediaItem?.localConfiguration?.uri
+            if (u != null) {
+                getSharedPreferences("vp", MODE_PRIVATE).edit()
+                    .putString("uri", u.toString())
+                    .putLong("pos", p.currentPosition)
+                    .apply()
+            }
+            p.pause()
+        }
+        stopSelf()
     }
 
     override fun onDestroy() {
