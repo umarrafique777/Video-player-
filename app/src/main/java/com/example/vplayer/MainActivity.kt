@@ -18,11 +18,13 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.abs
@@ -31,6 +33,7 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
+    private lateinit var aspectBtn: Button
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -46,9 +49,11 @@ class MainActivity : Activity() {
     private var seekMs = 0L
     private var volAcc = 0f
     private var fast = false          // true = dabaye rakhne par 2x speed chal rahi hai
+    private var resizeIdx = 0         // 0 = Fit, 1 = Zoom (crop), 2 = Stretch
     private val hideHud = Runnable { hud.visibility = View.GONE }
 
     private fun t(k: String) = tr(this, k)
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     // Gallery kis qism ki khule: "v" video, "a" audio, "p" playlist
     private fun lastKind(): String = prefs.getString("lastKind", "v") ?: "v"
@@ -64,6 +69,9 @@ class MainActivity : Activity() {
         }
         root.addView(playerView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
+        // Player ke buttons chhote karke neeche karna, seek-bar ko neeche karna
+        styleControls()
+
         hud = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 22f
             setBackgroundColor(0x99000000.toInt()); setPadding(40, 20, 40, 20)
@@ -71,7 +79,20 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Note: Gallery/Audio/Playlist/File buttons ab yahan (video ke upar) nahi hain.
+        // Screen fit ka button (Fit / Zoom / Stretch): oopar daayen kone mein,
+        // sirf tab nazar aata hai jab player ke buttons nazar aa rahe hon
+        resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 2)
+        aspectBtn = mkBtn(this, aspectShort()) { cycleAspect() }
+        val alp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
+        alp.setMargins(0, dp(8), dp(10), 0)
+        root.addView(aspectBtn, alp)
+        applyResize()
+        aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
+        })
+
+        // Note: Gallery/Audio/Playlist/File buttons yahan (video ke upar) nahi hain.
         // Wo sirf home screen (GalleryActivity) par hain. Player se back dabane par home screen khulti hai.
         setContentView(root)
 
@@ -94,6 +115,83 @@ class MainActivity : Activity() {
                 openGallery(lastKind(), true)
             }
         }
+    }
+
+    // ===================== Player ke buttons ka size aur jagah =====================
+    // Yahan ke number badal kar size / jagah apni marzi se set kar sakte hain.
+
+    private fun findV(name: String): View? {
+        val id = resources.getIdentifier(name, "id", packageName)
+        return if (id == 0) null else playerView.findViewById<View>(id)
+    }
+
+    private fun setBottomMargin(v: View?, px: Int) {
+        if (v == null) return
+        val lp = v.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.bottomMargin == px) return
+        lp.bottomMargin = px
+        v.layoutParams = lp
+    }
+
+    private fun styleControls() {
+        try {
+            // 1) Neeche ki patti (waqt + settings gear): bilkul neeche (jitna bada number, utna neeche)
+            setBottomMargin(findV("exo_bottom_bar"), -dp(12))
+
+            // 2) Seek-bar (lambi line): neeche ki taraf. Chhota number = aur neeche.
+            setBottomMargin(findV("exo_progress"), dp(20))
+
+            // 3) Beech wale bade buttons (peeche, -5, play/pause, +15, aage):
+            //    chhote karo (0.55 = 55%) aur neeche wali patti ki line mein le aao
+            val cc = findV("exo_center_controls")
+            if (cc != null) {
+                cc.scaleX = 0.55f
+                cc.scaleY = 0.55f
+                val lp = cc.layoutParams as? FrameLayout.LayoutParams
+                if (lp != null) {
+                    lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    cc.layoutParams = lp
+                }
+                // Buttons ka beech neeche wali patti ke beech (neeche se 16dp) par rakho
+                cc.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+                    val want = dp(16) - (bottom - top) / 2
+                    v.post { setBottomMargin(v, want) }
+                }
+            }
+        } catch (_: Exception) {
+            // Agar player ki andar ki shakal alag ho to bas default dikhega, crash nahi hoga
+        }
+    }
+
+    // ===================== Screen fit (Fit / Zoom / Stretch) =====================
+
+    private fun isUr() = prefs.getString("lang", "en") == "ur"
+
+    private fun aspectShort(): String {
+        val n = if (isUr()) arrayOf("فٹ", "زوم", "بھرنا") else arrayOf("Fit", "Zoom", "Stretch")
+        return "📐 " + n[resizeIdx]
+    }
+
+    private fun aspectLong(): String {
+        val n = if (isUr()) arrayOf("اسکرین کے مطابق", "زوم (کنارے کٹیں گے)", "کھینچ کر بھریں")
+        else arrayOf("Fit to screen", "Zoom (crops edges)", "Stretch to fill")
+        return n[resizeIdx]
+    }
+
+    private fun applyResize() {
+        playerView.resizeMode = when (resizeIdx) {
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        aspectBtn.text = aspectShort()
+    }
+
+    private fun cycleAspect() {
+        resizeIdx = (resizeIdx + 1) % 3
+        prefs.edit().putInt("resize", resizeIdx).apply()
+        applyResize()
+        show(aspectLong())
     }
 
     @Suppress("DEPRECATION")
@@ -139,10 +237,6 @@ class MainActivity : Activity() {
 
     private fun showUi() {
         playerView.showController()
-    }
-
-    private fun hideUi() {
-        playerView.hideController()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -267,8 +361,16 @@ class MainActivity : Activity() {
         val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; return true }
 
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (playerView.isControllerFullyVisible) hideUi() else showUi()
+            // Screen par kahin bhi ek dafa dabayein: chal rahi ho to pause, ruki ho to play
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                val c = controller ?: return true
+                if (c.isPlaying) {
+                    c.pause()
+                    showUi()
+                } else {
+                    if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition()
+                    c.play()
+                }
                 return true
             }
 
