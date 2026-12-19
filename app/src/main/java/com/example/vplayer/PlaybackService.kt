@@ -1,4 +1,4 @@
-lConfiguration?.uri?.toStrinpackage com.example.vplayer
+package com.example.vplayer
 
 import android.app.Activity
 import android.app.AlertDialog
