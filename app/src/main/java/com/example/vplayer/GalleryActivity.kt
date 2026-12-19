@@ -8,8 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +21,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
+import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -38,67 +37,54 @@ object PlaylistHolder {
     var uris: List<String> = emptyList()
     var names: List<String> = emptyList()
     var index: Int = 0
-    var playlistId: String = ""
 }
 
-private class Item(
-    val id: Long,
-    val name: String,
-    val bucket: String,
-    val dur: Long,
-    val uri: String,
-    val audio: Boolean
-)
+private class Item(val id: Long, val name: String, val bucket: String, val dur: Long)
 
-// type: 0 = folder, 1 = video/audio, 2 = playlist, 3 = "nayi playlist" ki row
+// Ek qatar (row): folder, video/audio, playlist, ya playlist ke andar ki file
 private class Row(
     val title: String,
     val sub: String,
-    val item: Item?,
-    val key: String?,
-    val type: Int,
-    val index: Int = 0
+    val thumb: Uri?,
+    val aud: Boolean,
+    val item: Item? = null,       // gallery ki file
+    val bucket: String? = null,   // folder
+    val pl: String? = null,       // playlist ka naam (playlist ya uski file)
+    val idx: Int = -1             // playlist ke andar file ka number (-1 = khud playlist)
 )
 
 class GalleryActivity : Activity() {
 
     private val all = ArrayList<Item>()
     private val rows = ArrayList<Row>()
-    private var current: String? = null      // folder ka naam, ya playlist ki id
-    private var mode = 0                      // 0 = video, 1 = audio, 2 = playlist
-    private val isAudio: Boolean get() = mode == 1
+    private var current: String? = null
+    private var isAudio = false
+    private var plMode = false              // true = playlists wali screen
+    private var plOpen: String? = null      // kaun si playlist khuli hai
+    private var pickFor: String? = null     // not null = is playlist mein files add ki ja rahi hain
+    private val picked = LinkedHashMap<String, PEntry>()
     private var grid = false
     private var exitOnRoot = false
     private var loaded = false
     private lateinit var header: TextView
-    private lateinit var toolbar: LinearLayout
-    private lateinit var tbPlay: TextView
-    private lateinit var tbMode: TextView
+    private lateinit var actions: LinearLayout
     private lateinit var denyBox: LinearLayout
     private lateinit var listV: View
-    private val tabIcons = ArrayList<IconView>()
-    private val tabLabels = ArrayList<TextView>()
+    private lateinit var bar: LinearLayout
+    private lateinit var pickBar: LinearLayout
     private val pool = Executors.newFixedThreadPool(3)
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
 
-    private val accent = 0xFF4FC3F7.toInt()
-    private val grey = 0xFFAAAAAA.toInt()
-
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
 
     private fun baseUri(): Uri =
         if (isAudio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
 
-    private fun rootTitle(): String = when (mode) {
-        1 -> t("audio_title")
-        2 -> t("playlist")
-        else -> t("video_gallery")
-    }
-
-    // ===================== List ka dhancha =====================
+    private fun uriOf(it: Item): String = ContentUris.withAppendedId(baseUri(), it.id).toString()
 
     private val rowAdapter = object : BaseAdapter() {
         override fun getCount() = rows.size
@@ -111,7 +97,7 @@ class GalleryActivity : Activity() {
             val col = v.getChildAt(1) as LinearLayout
             (col.getChildAt(0) as TextView).text = r.title
             (col.getChildAt(1) as TextView).text = r.sub
-            loadThumb(iv, r.item)
+            loadThumb(iv, r)
             return v
         }
     }
@@ -153,27 +139,28 @@ class GalleryActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun loadThumb(iv: ImageView, v: Item?) {
-        iv.tag = v?.uri
+    private fun loadThumb(iv: ImageView, r: Row) {
+        val uri = r.thumb
+        val key = uri?.toString() ?: ""
+        val aud = r.aud
+        iv.tag = key
         iv.scaleType = ImageView.ScaleType.CENTER
         iv.setBackgroundColor(0xFF222222.toInt())
-        iv.setImageBitmap(null)
-        if (v == null) return
-        if (v.audio) iv.setImageResource(android.R.drawable.ic_media_play)
-        if (v.id <= 0) return
+        if (aud) iv.setImageResource(android.R.drawable.ic_media_play) else iv.setImageBitmap(null)
+        if (uri == null) return
         try {
             pool.execute {
                 try {
                     val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 29) {
-                        contentResolver.loadThumbnail(Uri.parse(v.uri), Size(240, 160), null)
-                    } else if (!v.audio) {
+                        contentResolver.loadThumbnail(uri, Size(240, 160), null)
+                    } else if (!aud) {
                         MediaStore.Video.Thumbnails.getThumbnail(
-                            contentResolver, v.id, MediaStore.Video.Thumbnails.MINI_KIND, null
+                            contentResolver, ContentUris.parseId(uri), MediaStore.Video.Thumbnails.MINI_KIND, null
                         )
                     } else null
                     if (bmp != null) {
                         ui.post {
-                            if (iv.tag == v.uri) {
+                            if (iv.tag == key) {
                                 iv.scaleType = ImageView.ScaleType.CENTER_CROP
                                 iv.setImageBitmap(bmp)
                             }
@@ -183,61 +170,9 @@ class GalleryActivity : Activity() {
                 }
             }
         } catch (_: Exception) {
-            // Activity band ho chuki ho to koi masla nahi
+            // Activity band ho chuki ho to pool kaam nahi karta, koi masla nahi
         }
     }
-
-    // ===================== Chhote khoobsurat button =====================
-
-    private fun pill(text: String, bgColor: Int, onClick: () -> Unit): TextView {
-        val tv = TextView(this)
-        tv.text = text
-        tv.setTextColor(Color.WHITE)
-        tv.textSize = 13f
-        tv.setPadding(dp(14), dp(7), dp(14), dp(7))
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(16).toFloat()
-        bg.setColor(bgColor)
-        tv.background = bg
-        tv.setOnClickListener { onClick() }
-        val lp = LinearLayout.LayoutParams(-2, -2)
-        lp.rightMargin = dp(8)
-        tv.layoutParams = lp
-        return tv
-    }
-
-    // Neeche ki patti ka ek tab: upar chhota icon, neeche chhota lafz
-    private fun addTab(bar: LinearLayout, icon: Int, label: String, onClick: () -> Unit) {
-        val tab = LinearLayout(this)
-        tab.orientation = LinearLayout.VERTICAL
-        tab.gravity = Gravity.CENTER
-        tab.setPadding(0, dp(7), 0, dp(7))
-        val ic = IconView(this, icon)
-        tab.addView(ic, LinearLayout.LayoutParams(dp(22), dp(22)))
-        val tv = TextView(this)
-        tv.text = label
-        tv.textSize = 10f
-        tv.gravity = Gravity.CENTER
-        tv.maxLines = 1
-        val lp = LinearLayout.LayoutParams(-2, -2)
-        lp.topMargin = dp(2)
-        tab.addView(tv, lp)
-        tab.setOnClickListener { onClick() }
-        bar.addView(tab, LinearLayout.LayoutParams(0, -2, 1f))
-        tabIcons.add(ic)
-        tabLabels.add(tv)
-    }
-
-    private fun updateTabs() {
-        for (i in tabIcons.indices) {
-            val active = i == mode
-            val c = if (active) accent else grey
-            tabIcons[i].color = c
-            tabLabels[i].setTextColor(c)
-        }
-    }
-
-    // ===================== Screen banana =====================
 
     private fun permName(): String =
         if (Build.VERSION.SDK_INT >= 33) {
@@ -246,9 +181,28 @@ class GalleryActivity : Activity() {
 
     private fun hasPerm() = checkSelfPermission(permName()) == PackageManager.PERMISSION_GRANTED
 
+    // Screen ka upar wala title
+    private fun titleNow(): String {
+        val po = plOpen
+        val c = current
+        val base = when {
+            plMode && po != null -> po
+            plMode -> t("playlists_title")
+            c != null -> c
+            isAudio -> t("audio_title")
+            else -> t("video_gallery")
+        }
+        return if (pickFor != null) "➕ $base" else base
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mode = (savedInstanceState?.getInt("mode") ?: intent.getIntExtra("mode", 0)).coerceIn(0, 2)
+        // Screen ghumane (rotate) par wahi screen wapis aaye, is liye "gkind" yaad rakhte hain
+        val kind = if (savedInstanceState != null) (prefs.getString("gkind", "v") ?: "v")
+        else (intent.getStringExtra("kind") ?: "v")
+        isAudio = kind == "a"
+        plMode = kind == "p"
+        prefs.edit().putString("gkind", kind).apply()
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
         grid = prefs.getBoolean("grid", false)
 
@@ -260,54 +214,37 @@ class GalleryActivity : Activity() {
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.BLACK)
 
-        // ---- Oopar: title aur chhota Settings (⚙) ----
+        // Sab se oopar: title (left) aur Settings button (right)
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(16), dp(10), dp(12), dp(6))
-
+        top.setPadding(dp(16), dp(12), dp(10), dp(8))
         header = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 20f
-            setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            text = rootTitle()
         }
-        top.addView(header, LinearLayout.LayoutParams(0, -2, 1f))
-
-        val gear = IconView(this, IconView.GEAR)
-        gear.setPadding(dp(8), dp(8), dp(8), dp(8))
-        val gbg = GradientDrawable()
-        gbg.shape = GradientDrawable.OVAL
-        gbg.setColor(0x22FFFFFF)
-        gear.background = gbg
-        gear.setOnClickListener {
+        header.text = titleNow()
+        top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(mkBtn(this, "⚙") {
             showSettingsDialog(this) { k ->
                 when (k) {
                     "rot" -> applyRotation(this)
                     "bright" -> applyBrightness(this)
-                    "end" -> updateToolbar()
                     "grid", "lang" -> recreate()
                 }
             }
-        }
-        top.addView(gear, LinearLayout.LayoutParams(dp(36), dp(36)))
+        })
         root.addView(top, LinearLayout.LayoutParams(-1, -2))
 
-        // ---- Playlist ke andar wali patti: Play aur "video khatam hone par" ----
-        toolbar = LinearLayout(this)
-        toolbar.orientation = LinearLayout.HORIZONTAL
-        toolbar.gravity = Gravity.CENTER_VERTICAL
-        toolbar.setPadding(dp(16), 0, dp(8), dp(8))
-        toolbar.visibility = View.GONE
-        tbPlay = pill("▶ " + t("play"), 0xFF2979FF.toInt()) { playPlaylist(null) }
-        tbMode = pill("", 0xFF2A2A2A.toInt()) { chooseEndMode() }
-        toolbar.addView(tbPlay)
-        toolbar.addView(tbMode)
-        root.addView(toolbar, LinearLayout.LayoutParams(-1, -2))
+        // Playlist ke andar ki buttons (New / Play all / Add / Rename / Delete)
+        actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.setPadding(dp(10), 0, dp(10), dp(8))
+        actions.visibility = View.GONE
+        root.addView(actions, LinearLayout.LayoutParams(-1, -2))
 
-        // ---- Ijazat na milne par ----
         denyBox = LinearLayout(this)
         denyBox.orientation = LinearLayout.VERTICAL
         denyBox.gravity = Gravity.CENTER
@@ -325,60 +262,63 @@ class GalleryActivity : Activity() {
         })
         root.addView(denyBox, LinearLayout.LayoutParams(-1, -2))
 
-        // ---- List ya Grid ----
         if (grid) {
             val g = GridView(this)
             g.numColumns = 3
             g.horizontalSpacing = dp(4)
             g.verticalSpacing = dp(4)
             g.adapter = rowAdapter
-            g.setOnItemClickListener { _, _, pos, _ -> onRow(rows[pos]) }
-            g.setOnItemLongClickListener { _, _, pos, _ -> onRowLong(rows[pos]); true }
+            g.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos)?.let { onRow(it) } }
+            g.setOnItemLongClickListener { _, _, pos, _ ->
+                rows.getOrNull(pos)?.let { onRowLong(it) }
+                true
+            }
             listV = g
         } else {
             val l = ListView(this)
             l.adapter = rowAdapter
-            l.setOnItemClickListener { _, _, pos, _ -> onRow(rows[pos]) }
-            l.setOnItemLongClickListener { _, _, pos, _ -> onRowLong(rows[pos]); true }
+            l.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos)?.let { onRow(it) } }
+            l.setOnItemLongClickListener { _, _, pos, _ ->
+                rows.getOrNull(pos)?.let { onRowLong(it) }
+                true
+            }
             listV = l
         }
         root.addView(listV, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // ---- Neeche: Video | Audio | Playlist | File (poori chaurai mein barabar) ----
-        val bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.setPadding(dp(8), dp(2), dp(8), dp(6))
-        val bbg = GradientDrawable()
-        val r = dp(18).toFloat()
-        bbg.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-        bbg.setColor(0xFF161616.toInt())
-        bar.background = bbg
-        addTab(bar, IconView.VIDEO, t("gallery")) { switchMode(0) }
-        addTab(bar, IconView.MUSIC, t("audio")) { switchMode(1) }
-        addTab(bar, IconView.LIST, t("playlist")) { switchMode(2) }
-        addTab(bar, IconView.FILE, t("file")) { pickFile() }
+        // Neeche wali 4 buttons ki patti (sirf yahin, home screen par)
+        bar = buildBar(
+            this,
+            onVideo = { switchKind(false) },
+            onAudio = { switchKind(true) },
+            onPlaylist = { showPlaylists() },
+            onFile = { pickFile() }
+        )
+        bar.setPadding(dp(8), dp(8), dp(8), dp(14))
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
 
+        // Playlist mein files add karte waqt is patti se kaam hota hai
+        pickBar = LinearLayout(this)
+        pickBar.orientation = LinearLayout.HORIZONTAL
+        pickBar.gravity = Gravity.CENTER
+        pickBar.setPadding(dp(8), dp(8), dp(8), dp(14))
+        pickBar.visibility = View.GONE
+        root.addView(pickBar, LinearLayout.LayoutParams(-1, -2))
+
         setContentView(root)
-        updateTabs()
 
-        if (mode == 2) openPlaylistMode()
-        else if (hasPerm()) load()
-        else requestPermissions(arrayOf(permName()), 7)
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putInt("mode", mode)
-        super.onSaveInstanceState(outState)
+        if (plMode) openPlaylistsStart()
+        else if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
     }
 
     override fun onResume() {
         super.onResume()
-        if (!loaded && mode != 2 && hasPerm()) load()
+        if (!loaded && !plMode && hasPerm()) load()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (plMode) return
         if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) load()
         else showDenied()
     }
@@ -394,30 +334,25 @@ class GalleryActivity : Activity() {
         )
     }
 
-    // ===================== Video / Audio / Playlist badalna =====================
-
-    private fun showRoot() {
-        if (mode == 2) showPlaylists() else showFolders()
-    }
-
-    private fun switchMode(m: Int) {
-        if (mode == m) {
-            if (loaded) showRoot()
+    // Video aur Audio gallery ke darmiyan badalna (playlist se wapis bhi yahi aata hai)
+    private fun switchKind(audio: Boolean) {
+        saveScroll()
+        plMode = false
+        plOpen = null
+        prefs.edit().putString("gkind", if (audio) "a" else "v").apply()
+        if (isAudio == audio && loaded) {
+            showFolders()
             return
         }
-        saveScroll()
-        mode = m
+        isAudio = audio
         loaded = false
         current = null
         all.clear()
         rows.clear()
         rowAdapter.notifyDataSetChanged()
-        toolbar.visibility = View.GONE
-        header.text = rootTitle()
-        updateTabs()
-        if (m == 2) openPlaylistMode()
-        else if (hasPerm()) load()
-        else requestPermissions(arrayOf(permName()), 7)
+        header.text = titleNow()
+        buildActions()
+        if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
     }
 
     private fun pickFile() {
@@ -441,13 +376,11 @@ class GalleryActivity : Activity() {
             PlaylistHolder.uris = listOf(u.toString())
             PlaylistHolder.names = emptyList()
             PlaylistHolder.index = 0
-            PlaylistHolder.playlistId = ""
+            prefs.edit().putBoolean("resumePl", false).apply()
             setResult(RESULT_OK, Intent())
             finish()
         }
     }
-
-    // ===================== Video / Audio load karna =====================
 
     private fun load() {
         loaded = true
@@ -470,266 +403,35 @@ class GalleryActivity : Activity() {
                 while (c.moveToNext()) {
                     var b = c.getString(2) ?: "Other"
                     if (Build.VERSION.SDK_INT < 29) b = b.substringBeforeLast('/').substringAfterLast('/')
-                    val id = c.getLong(0)
-                    all.add(
-                        Item(
-                            id, c.getString(1) ?: "file", b, c.getLong(3),
-                            ContentUris.withAppendedId(baseUri(), id).toString(), isAudio
-                        )
-                    )
+                    all.add(Item(c.getLong(0), c.getString(1) ?: "file", b, c.getLong(3)))
                 }
             }
         } catch (_: Exception) {
-            // Ijazat ya database ka masla ho to crash ke bajaye khali list
+            // Permission ya database ka masla ho to crash ke bajaye khali list dikhao
         }
         if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
         showFolders()
 
-        // Pichla folder yaad rakhna
-        val lf = prefs.getString("lastFolder", null)
-        val lk = prefs.getString("lastKind", "v")
-        if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) {
-            showItems(lf)
-        }
-    }
-
-    private fun fmt(ms: Long): String {
-        val s = ms / 1000
-        return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
-        else String.format("%d:%02d", s / 60, s % 60)
-    }
-
-    private fun showFolders() {
-        current = null
-        toolbar.visibility = View.GONE
-        header.text = rootTitle()
-        rows.clear()
-        val groups = all.groupBy { it.bucket }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
-        for ((b, l) in groups) {
-            rows.add(Row("📁 $b", "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit"), l[0], b, 0))
-        }
-        rowAdapter.notifyDataSetChanged()
-        restoreScroll()
-    }
-
-    private fun showItems(bucket: String) {
-        current = bucket
-        toolbar.visibility = View.GONE
-        header.text = bucket
-        rows.clear()
-        for (v in all.filter { it.bucket == bucket }) {
-            rows.add(Row(v.name, fmt(v.dur), v, null, 1))
-        }
-        rowAdapter.notifyDataSetChanged()
-        restoreScroll()
-    }
-
-    // ===================== Playlists =====================
-
-    private fun openPlaylistMode() {
-        loaded = true
-        denyBox.visibility = View.GONE
-        listV.visibility = View.VISIBLE
-        all.clear()
-        showPlaylists()
-        val lf = prefs.getString("lastFolder", null)
-        if (prefs.getString("lastKind", "v") == "p" && lf != null &&
-            Playlists.load(this).any { it.id == lf }
-        ) showPlaylist(lf)
-    }
-
-    private fun showPlaylists() {
-        current = null
-        toolbar.visibility = View.GONE
-        header.text = t("playlist")
-        rows.clear()
-        rows.add(Row("+ " + t("new_pl"), "", null, null, 3))
-        for (p in Playlists.load(this)) {
-            val first = p.items.firstOrNull()
-            val fi = first?.let { Item(parseMediaId(it.uri), it.name, "", 0L, it.uri, it.audio) }
-            rows.add(Row("📋 " + p.name, "${p.items.size} " + t("items"), fi, p.id, 2))
-        }
-        rowAdapter.notifyDataSetChanged()
-        restoreScroll()
-    }
-
-    private fun showPlaylist(id: String) {
-        val pl = Playlists.load(this).firstOrNull { it.id == id }
-        if (pl == null) {
-            showPlaylists()
-            return
-        }
-        current = id
-        header.text = pl.name
-        toolbar.visibility = View.VISIBLE
-        updateToolbar()
-        val last = Playlists.lastIdx(this, id)
-        rows.clear()
-        for ((i, p) in pl.items.withIndex()) {
-            val ti = Item(parseMediaId(p.uri), p.name, "", 0L, p.uri, p.audio)
-            rows.add(
-                Row(
-                    (if (i == last) "▶ " else "") + p.name,
-                    t(if (p.audio) "audio_title" else "video"),
-                    ti, null, 1, i
-                )
-            )
-        }
-        if (pl.items.isEmpty()) Toast.makeText(this, t("empty_pl"), Toast.LENGTH_SHORT).show()
-        rowAdapter.notifyDataSetChanged()
-        restoreScroll()
-    }
-
-    private fun updateToolbar() {
-        tbMode.text = t("on_end") + ": " + t("m" + prefs.getInt("end", 0))
-    }
-
-    private fun chooseEndMode() {
-        AlertDialog.Builder(this)
-            .setTitle(t("on_end"))
-            .setSingleChoiceItems(Array(3) { t("end$it") }, prefs.getInt("end", 0)) { d, which ->
-                d.dismiss()
-                prefs.edit().putInt("end", which).apply()
-                updateToolbar()
+        // Pichla folder yaad rakhna (files add karte waqt nahi)
+        if (pickFor == null) {
+            val lf = prefs.getString("lastFolder", null)
+            val lk = prefs.getString("lastKind", "v")
+            if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) {
+                showItems(lf)
             }
-            .show()
-    }
-
-    // start == null: pichli dafa jahan chhoda tha wahin se. Warna chuna hua item.
-    private fun playPlaylist(start: Int?) {
-        val id = current ?: return
-        val pl = Playlists.load(this).firstOrNull { it.id == id } ?: return
-        if (pl.items.isEmpty()) {
-            Toast.makeText(this, t("empty_pl"), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val idx = (start ?: Playlists.lastIdx(this, id)).coerceIn(0, pl.items.size - 1)
-        PlaylistHolder.uris = pl.items.map { it.uri }
-        PlaylistHolder.names = pl.items.map { it.name }
-        PlaylistHolder.index = idx
-        PlaylistHolder.playlistId = id
-        prefs.edit().putString("lastFolder", id).putString("lastKind", "p").apply()
-        setResult(RESULT_OK, Intent())
-        finish()
-    }
-
-    private fun askName(initial: String, onOk: (String) -> Unit) {
-        val et = EditText(this)
-        et.setText(initial)
-        et.setSingleLine(true)
-        et.hint = t("pl_name")
-        et.setPadding(dp(20), dp(14), dp(20), dp(14))
-        AlertDialog.Builder(this)
-            .setTitle(t("pl_name"))
-            .setView(et)
-            .setPositiveButton(t("ok")) { _, _ ->
-                val n = et.text.toString().trim()
-                if (n.isNotEmpty()) onOk(n)
-            }
-            .setNegativeButton(t("cancel"), null)
-            .show()
-    }
-
-    private fun choosePlaylistFor(items: List<Item>) {
-        val pitems = items.map { PItem(it.uri, it.name.substringBeforeLast('.'), it.audio) }
-        val pls = Playlists.load(this)
-        val names = ArrayList<String>()
-        names.add("+ " + t("new_pl"))
-        for (p in pls) names.add(p.name)
-        AlertDialog.Builder(this)
-            .setTitle(t("add_to_pl"))
-            .setItems(names.toTypedArray()) { _, w ->
-                if (w == 0) {
-                    askName("") { n ->
-                        val pl = Playlists.create(this, n)
-                        val c = Playlists.addItems(this, pl.id, pitems)
-                        Toast.makeText(this, t("added") + " ($c)", Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    val c = Playlists.addItems(this, pls[w - 1].id, pitems)
-                    Toast.makeText(this, t("added") + " ($c)", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton(t("cancel"), null)
-            .show()
-    }
-
-    private fun playlistOptions(id: String) {
-        val pl = Playlists.load(this).firstOrNull { it.id == id } ?: return
-        AlertDialog.Builder(this)
-            .setTitle(pl.name)
-            .setItems(arrayOf(t("rename"), t("delete"))) { _, w ->
-                if (w == 0) {
-                    askName(pl.name) { n ->
-                        Playlists.rename(this, id, n)
-                        showPlaylists()
-                    }
-                } else {
-                    Playlists.delete(this, id)
-                    showPlaylists()
-                }
-            }
-            .setNegativeButton(t("cancel"), null)
-            .show()
-    }
-
-    private fun itemOptions(idx: Int) {
-        val id = current ?: return
-        AlertDialog.Builder(this)
-            .setItems(arrayOf(t("remove"))) { _, _ ->
-                Playlists.removeAt(this, id, idx)
-                showPlaylist(id)
-            }
-            .setNegativeButton(t("cancel"), null)
-            .show()
-    }
-
-    // ===================== Click / lamba click =====================
-
-    private fun onRow(r: Row) {
-        saveScroll()
-        when (r.type) {
-            0 -> showItems(r.key ?: return)
-            2 -> showPlaylist(r.key ?: return)
-            3 -> askName("") { n ->
-                Playlists.create(this, n)
-                showPlaylists()
-            }
-            1 -> if (mode == 2) playPlaylist(r.index) else playFolderItem(r)
         }
     }
 
-    private fun playFolderItem(r: Row) {
-        val cur = current
-        val list = all.filter { it.bucket == cur }
-        PlaylistHolder.uris = list.map { it.uri }
-        PlaylistHolder.names = list.map { it.name.substringBeforeLast('.') }
-        PlaylistHolder.index = list.indexOfFirst { it.id == r.item?.id }.coerceAtLeast(0)
-        PlaylistHolder.playlistId = ""
-        prefs.edit()
-            .putString("lastFolder", cur)
-            .putString("lastKind", if (isAudio) "a" else "v")
-            .apply()
-        setResult(RESULT_OK, Intent())
-        finish()
+    // ===== Scroll ki jagah yaad rakhna =====
+    // Har folder ki (aur folder list ki) scroll jagah alag save hoti hai.
+    private fun scrollKey(): String {
+        if (plMode) return "p|" + (plOpen ?: "\u0000root")
+        return (if (isAudio) "a|" else "v|") + (current ?: "\u0000root")
     }
-
-    // Dabaye rakhne par: playlist mein shamil karo / naam badlo / hatao
-    private fun onRowLong(r: Row) {
-        when {
-            r.type == 0 && mode != 2 -> choosePlaylistFor(all.filter { it.bucket == r.key })
-            r.type == 1 && mode != 2 -> r.item?.let { choosePlaylistFor(listOf(it)) }
-            r.type == 2 -> playlistOptions(r.key ?: return)
-            r.type == 1 && mode == 2 -> itemOptions(r.index)
-        }
-    }
-
-    // ===================== Scroll ki jagah yaad rakhna =====================
-
-    private fun scrollKey(): String = "$mode|" + (current ?: "\u0000root")
 
     private fun saveScroll() {
-        if (!loaded || rows.isEmpty()) return
+        if (rows.isEmpty()) return
+        if (!plMode && !loaded) return
         val lv = listV as? AbsListView ?: return
         val first = lv.firstVisiblePosition
         val top = lv.getChildAt(0)?.top ?: 0
@@ -755,14 +457,341 @@ class GalleryActivity : Activity() {
         super.onPause()
     }
 
-    // ===================== Back =====================
-    // Folder/playlist ke andar ho to list par. List par ho to app peeche chali jaye
-    // aur phone ki home screen khule (app band nahi hoti).
+    private fun fmt(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+        else String.format("%d:%02d", s / 60, s % 60)
+    }
+
+    // ===================== Gallery (video / audio) =====================
+
+    private fun showFolders() {
+        current = null
+        rows.clear()
+        val groups = all.groupBy { it.bucket }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        for ((b, l) in groups) {
+            var sub = "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit")
+            if (pickFor != null) {
+                val pc = l.count { picked.containsKey(uriOf(it)) }
+                if (pc > 0) sub += "   ✅ $pc"
+            }
+            rows.add(Row("📁 $b", sub, ContentUris.withAppendedId(baseUri(), l[0].id), isAudio, bucket = b))
+        }
+        header.text = titleNow()
+        buildActions()
+        if (pickFor != null) updatePickBar()
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+    }
+
+    private fun showItems(bucket: String) {
+        current = bucket
+        rows.clear()
+        for (v in all.filter { it.bucket == bucket }) {
+            val u = ContentUris.withAppendedId(baseUri(), v.id)
+            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
+            rows.add(Row(mark + v.name, fmt(v.dur), u, isAudio, item = v))
+        }
+        header.text = titleNow()
+        buildActions()
+        if (pickFor != null) updatePickBar()
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+    }
+
+    // ===================== Playlists =====================
+
+    // Neeche wali Playlist button dabane par
+    private fun showPlaylists() {
+        saveScroll()
+        plMode = true
+        prefs.edit().putString("gkind", "p").apply()
+        showPlaylistList()
+    }
+
+    // App shuru hone par ya player se wapis aane par: jo playlist khuli thi wahi khule
+    private fun openPlaylistsStart() {
+        val po = prefs.getString("plOpen", null)
+        if (po != null && Playlists.names(this).contains(po)) showPlaylistItems(po) else showPlaylistList()
+    }
+
+    private fun showPlaylistList() {
+        plOpen = null
+        prefs.edit().remove("plOpen").apply()
+        denyBox.visibility = View.GONE
+        listV.visibility = View.VISIBLE
+        rows.clear()
+        for (n in Playlists.names(this)) {
+            val l = Playlists.get(this, n)
+            val first = l.firstOrNull()
+            rows.add(
+                Row(
+                    "📋 $n", "${l.size} " + t("items_unit"),
+                    first?.let { Uri.parse(it.uri) }, first?.aud ?: false, pl = n
+                )
+            )
+        }
+        header.text = titleNow()
+        buildActions()
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+        if (rows.isEmpty()) toast(t("no_pl"))
+    }
+
+    private fun showPlaylistItems(name: String) {
+        plOpen = name
+        prefs.edit().putString("plOpen", name).apply()
+        denyBox.visibility = View.GONE
+        listV.visibility = View.VISIBLE
+        rows.clear()
+        val l = Playlists.get(this, name)
+        for ((i, e) in l.withIndex()) {
+            rows.add(
+                Row(
+                    e.name.ifEmpty { "file" }, (if (e.aud) "🎵  " else "🎬  ") + "${i + 1}",
+                    Uri.parse(e.uri), e.aud, pl = name, idx = i
+                )
+            )
+        }
+        header.text = titleNow()
+        buildActions()
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+        if (rows.isEmpty()) toast(t("empty_pl"))
+    }
+
+    // Header ke neeche wali buttons (sirf playlist screen par)
+    private fun buildActions() {
+        actions.removeAllViews()
+        if (!plMode || pickFor != null) {
+            actions.visibility = View.GONE
+            return
+        }
+        actions.visibility = View.VISIBLE
+        val po = plOpen
+        if (po == null) {
+            actions.addView(mkBtn(this, "➕ " + t("new_pl")) { askNewPlaylist() })
+        } else {
+            actions.addView(mkBtn(this, "▶ " + t("play_all"), true) { playPlaylist(po, 0) })
+            actions.addView(mkBtn(this, "➕ " + t("add"), true) { startPick(po) })
+            actions.addView(mkBtn(this, "✏ " + t("rename"), true) { askRename(po) })
+            actions.addView(mkBtn(this, "🗑 " + t("delete"), true) { askDelete(po) })
+        }
+    }
+
+    private fun askName(titleKey: String, initial: String, onOk: (String) -> Unit) {
+        val et = EditText(this)
+        et.setSingleLine(true)
+        et.setText(initial)
+        et.setSelection(et.text.length)
+        val box = LinearLayout(this)
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        box.addView(et, LinearLayout.LayoutParams(-1, -2))
+        AlertDialog.Builder(this)
+            .setTitle(t(titleKey))
+            .setView(box)
+            .setPositiveButton(t("ok")) { _, _ -> onOk(et.text.toString().trim()) }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun askNewPlaylist() {
+        askName("new_pl", "") { n ->
+            if (n.isEmpty()) return@askName
+            if (!Playlists.create(this, n)) {
+                toast(t("exists"))
+                return@askName
+            }
+            showPlaylistItems(n)   // nayi playlist foran khul jaye, phir "Add" dabayein
+        }
+    }
+
+    private fun askRename(old: String) {
+        askName("rename", old) { n ->
+            if (n.isEmpty() || n == old) return@askName
+            if (!Playlists.rename(this, old, n)) {
+                toast(t("exists"))
+                return@askName
+            }
+            if (prefs.getString("lastPl", null) == old) prefs.edit().putString("lastPl", n).apply()
+            if (plOpen != null) showPlaylistItems(n) else showPlaylistList()
+        }
+    }
+
+    private fun askDelete(name: String) {
+        AlertDialog.Builder(this)
+            .setMessage(t("sure") + " \"$name\"?")
+            .setPositiveButton(t("delete")) { _, _ ->
+                Playlists.delete(this, name)
+                showPlaylistList()
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun playPlaylist(name: String, start: Int) {
+        val l = Playlists.get(this, name)
+        if (l.isEmpty()) {
+            toast(t("empty_pl"))
+            return
+        }
+        PlaylistHolder.uris = l.map { it.uri }
+        PlaylistHolder.names = l.map { it.name }
+        PlaylistHolder.index = start.coerceIn(0, l.size - 1)
+        // "resumePl": agli dafa app khulne par ye playlist wahin se khud chalegi
+        prefs.edit()
+            .putString("lastKind", "p")
+            .putString("lastPl", name)
+            .putBoolean("resumePl", true)
+            .apply()
+        setResult(RESULT_OK, Intent())
+        finish()
+    }
+
+    // ===================== Playlist mein files add karna =====================
+
+    private fun startPick(name: String) {
+        pickFor = name
+        picked.clear()
+        bar.visibility = View.GONE
+        pickBar.visibility = View.VISIBLE
+        switchKind(false)      // poori gallery (pehle video) dikhao
+        updatePickBar()
+    }
+
+    private fun updatePickBar() {
+        pickBar.removeAllViews()
+        pickBar.addView(mkBtn(this, "🖼 " + t("gallery"), true) { switchKind(false) })
+        pickBar.addView(mkBtn(this, "🎵 " + t("audio"), true) { switchKind(true) })
+        if (current != null) pickBar.addView(mkBtn(this, "☑ " + t("all"), true) { pickAll() })
+        pickBar.addView(mkBtn(this, "✔ " + t("done") + " (${picked.size})", true) { finishPick(true) })
+        pickBar.addView(mkBtn(this, "✖", true) { finishPick(false) })
+    }
+
+    private fun togglePick(item: Item) {
+        val u = uriOf(item)
+        if (picked.containsKey(u)) picked.remove(u)
+        else picked[u] = PEntry(u, item.name.substringBeforeLast('.'), isAudio)
+        saveScroll()
+        val c = current
+        if (c != null) showItems(c)
+    }
+
+    // Is folder ki saari files select / unselect
+    private fun pickAll() {
+        val c = current ?: return
+        val list = all.filter { it.bucket == c }
+        val allPicked = list.all { picked.containsKey(uriOf(it)) }
+        for (it in list) {
+            val u = uriOf(it)
+            if (allPicked) picked.remove(u)
+            else if (!picked.containsKey(u)) picked[u] = PEntry(u, it.name.substringBeforeLast('.'), isAudio)
+        }
+        saveScroll()
+        showItems(c)
+    }
+
+    private fun finishPick(save: Boolean) {
+        val name = pickFor ?: return
+        saveScroll()
+        if (save && picked.isNotEmpty()) {
+            val n = Playlists.add(this, name, picked.values)
+            toast("$n " + t("added"))
+        }
+        pickFor = null
+        picked.clear()
+        pickBar.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        plMode = true
+        prefs.edit().putString("gkind", "p").apply()
+        showPlaylistItems(name)
+    }
+
+    // ===================== Row dabana =====================
+
+    private fun onRow(r: Row) {
+        saveScroll()
+        val b = r.bucket
+        if (b != null) {
+            showItems(b)
+            return
+        }
+        val p = r.pl
+        if (p != null) {
+            if (r.idx < 0) showPlaylistItems(p) else playPlaylist(p, r.idx)
+            return
+        }
+        val item = r.item ?: return
+        if (pickFor != null) {
+            togglePick(item)
+            return
+        }
+        val cur = current
+        val list = all.filter { it.bucket == cur }
+        PlaylistHolder.uris = list.map { ContentUris.withAppendedId(baseUri(), it.id).toString() }
+        PlaylistHolder.names = list.map { it.name.substringBeforeLast('.') }
+        PlaylistHolder.index = list.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        prefs.edit()
+            .putString("lastFolder", cur)
+            .putString("lastKind", if (isAudio) "a" else "v")
+            .putBoolean("resumePl", false)
+            .apply()
+        setResult(RESULT_OK, Intent())
+        finish()
+    }
+
+    // Der tak dabane par: playlist ya uski file par options
+    private fun onRowLong(r: Row) {
+        if (!plMode || pickFor != null) return
+        val p = r.pl ?: return
+        if (r.idx < 0) {
+            AlertDialog.Builder(this)
+                .setTitle(p)
+                .setItems(arrayOf(t("play_all"), t("rename"), t("delete"))) { _, w ->
+                    when (w) {
+                        0 -> playPlaylist(p, 0)
+                        1 -> askRename(p)
+                        2 -> askDelete(p)
+                    }
+                }
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle(r.title)
+                .setItems(arrayOf(t("remove"))) { _, _ ->
+                    Playlists.removeAt(this, p, r.idx)
+                    saveScroll()
+                    showPlaylistItems(p)
+                }
+                .show()
+        }
+    }
+
+    // Back: files add ho rahi hon to pehle folder se bahar, phir playlist par wapis.
+    // Playlist ke andar ho to playlists ki list par. Folder ke andar ho to folder list par.
+    // Sab se upar ho to app peeche chali jaye (band nahi hoti).
     private fun handleBack() {
-        if (current != null) {
+        if (pickFor != null) {
+            if (current != null) {
+                saveScroll()
+                showFolders()
+            } else {
+                finishPick(false)
+            }
+            return
+        }
+        if (plMode) {
+            if (plOpen != null) {
+                saveScroll()
+                showPlaylistList()
+                return
+            }
+        } else if (current != null) {
             saveScroll()
-            showRoot()
-        } else if (exitOnRoot) {
+            showFolders()
+            return
+        }
+        if (exitOnRoot) {
             moveTaskToBack(true)
         } else {
             setResult(RESULT_CANCELED)
