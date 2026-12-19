@@ -2,26 +2,33 @@ package com.example.vplayer
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -33,7 +40,7 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
-    private lateinit var aspectBtn: Button
+    private lateinit var aspectBtn: View
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -49,7 +56,7 @@ class MainActivity : Activity() {
     private var seekMs = 0L
     private var volAcc = 0f
     private var fast = false          // true = dabaye rakhne par 2x speed chal rahi hai
-    private var resizeIdx = 0         // 0 = Fit, 1 = Zoom (crop), 2 = Stretch
+    private var resizeIdx = 0         // 0 Best fit, 1 Fit screen, 2 Fill, 3 16:9, 4 4:3, 5 Centre
     private val hideHud = Runnable { hud.visibility = View.GONE }
 
     private fun t(k: String) = tr(this, k)
@@ -75,17 +82,22 @@ class MainActivity : Activity() {
         hud = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 22f
             setBackgroundColor(0x99000000.toInt()); setPadding(40, 20, 40, 20)
+            gravity = Gravity.CENTER
             visibility = View.GONE
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        // Screen fit ka button (Fit / Zoom / Stretch): oopar daayen kone mein,
-        // sirf tab nazar aata hai jab player ke buttons nazar aa rahe hon
-        resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 2)
-        aspectBtn = mkBtn(this, aspectShort()) { cycleAspect() }
-        val alp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
-        alp.setMargins(0, dp(8), dp(10), 0)
+        // Screen fit ka icon (VLC jaisa): neeche wali patti mein, settings gear ke saath.
+        // Ek dafa dabayein = agla tareeqa. Der tak dabayein = poori list.
+        // Sirf tab nazar aata hai jab player ke buttons nazar aa rahe hon.
+        resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
+        aspectBtn = AspectIcon(this)
+        val sz = dp(38)
+        val alp = FrameLayout.LayoutParams(sz, sz, Gravity.BOTTOM or Gravity.END)
+        alp.setMargins(0, 0, dp(52), -dp(3))
         root.addView(aspectBtn, alp)
+        aspectBtn.setOnClickListener { cycleAspect() }
+        aspectBtn.setOnLongClickListener { showAspectMenu(); true }
         applyResize()
         aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
@@ -167,31 +179,95 @@ class MainActivity : Activity() {
 
     private fun isUr() = prefs.getString("lang", "en") == "ur"
 
-    private fun aspectShort(): String {
-        val n = if (isUr()) arrayOf("فٹ", "زوم", "بھرنا") else arrayOf("Fit", "Zoom", "Stretch")
-        return "📐 " + n[resizeIdx]
+    private fun aspectNames(): Array<String> =
+        if (isUr()) arrayOf("بہترین فٹ", "اسکرین فٹ", "بھرنا", "16:9", "4:3", "درمیان (اصل سائز)")
+        else arrayOf("Best fit", "Fit screen", "Fill", "16:9", "4:3", "Centre")
+
+    private fun aspectLong(): String = aspectNames()[resizeIdx]
+
+    private fun setFrameSize(frame: View, w: Int, h: Int) {
+        val lp = frame.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.width == w && lp.height == h) return
+        lp.width = w
+        lp.height = h
+        lp.gravity = Gravity.CENTER
+        frame.layoutParams = lp
     }
 
-    private fun aspectLong(): String {
-        val n = if (isUr()) arrayOf("اسکرین کے مطابق", "زوم (کنارے کٹیں گے)", "کھینچ کر بھریں")
-        else arrayOf("Fit to screen", "Zoom (crops edges)", "Stretch to fill")
-        return n[resizeIdx]
+    // 16:9, 4:3 aur Centre ke liye video ke dikhne ki shakal yahan zabardasti set hoti hai.
+    // Ye har naye video / video size badalne par dobara chalta hai.
+    private fun applyForced() {
+        val frame = findV("exo_content_frame") as? AspectRatioFrameLayout ?: return
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val vs = controller?.videoSize
+        val hasSize = vs != null && vs.width > 0 && vs.height > 0
+        when (resizeIdx) {
+            3 -> {
+                setFrameSize(frame, match, match)
+                frame.setAspectRatio(16f / 9f)
+            }
+            4 -> {
+                setFrameSize(frame, match, match)
+                frame.setAspectRatio(4f / 3f)
+            }
+            5 -> if (vs != null && hasSize) {
+                // Asli size (bina bada chhota kiye) screen ke beech mein
+                val w = (vs.width * vs.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+                val h = vs.height
+                setFrameSize(frame, w, h)
+                frame.setAspectRatio(w.toFloat() / h)
+            }
+            else -> {
+                setFrameSize(frame, match, match)
+                // Video ka apna ratio wapis
+                if (vs != null && hasSize) {
+                    frame.setAspectRatio(vs.width * vs.pixelWidthHeightRatio / vs.height)
+                }
+            }
+        }
     }
 
     private fun applyResize() {
         playerView.resizeMode = when (resizeIdx) {
-            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM    // Fit screen (screen bhar jaye, kinare kat sakte hain)
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL    // Fill (kheench kar bhar de)
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT  // Best fit, aur 16:9 / 4:3 / Centre ka base
         }
-        aspectBtn.text = aspectShort()
+        applyForced()
+    }
+
+    // Beech mein bada naam + neeche chhota "Long tap for more options"
+    private fun showAspectHud() {
+        val name = aspectLong()
+        val hint = if (isUr()) "مزید آپشنز کے لیے دیر تک دبائیں" else "Long tap for more options"
+        val sp = SpannableString(name + "\n" + hint)
+        sp.setSpan(RelativeSizeSpan(1.4f), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sp.setSpan(RelativeSizeSpan(0.55f), name.length, sp.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        hud.text = sp
+        hud.visibility = View.VISIBLE
+        main.removeCallbacks(hideHud)
+        main.postDelayed(hideHud, 1000)
     }
 
     private fun cycleAspect() {
-        resizeIdx = (resizeIdx + 1) % 3
+        resizeIdx = (resizeIdx + 1) % aspectNames().size
         prefs.edit().putInt("resize", resizeIdx).apply()
         applyResize()
-        show(aspectLong())
+        showAspectHud()
+    }
+
+    // Der tak dabane par poori list
+    private fun showAspectMenu() {
+        AlertDialog.Builder(this)
+            .setTitle(if (isUr()) "اسکرین کا سائز" else "Aspect ratio")
+            .setSingleChoiceItems(aspectNames(), resizeIdx) { d, which ->
+                d.dismiss()
+                resizeIdx = which
+                prefs.edit().putInt("resize", resizeIdx).apply()
+                applyResize()
+                showAspectHud()
+            }
+            .show()
     }
 
     @Suppress("DEPRECATION")
@@ -239,6 +315,10 @@ class MainActivity : Activity() {
         playerView.showController()
     }
 
+    private fun hideUi() {
+        playerView.hideController()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -268,6 +348,16 @@ class MainActivity : Activity() {
             c.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     keepOn(isPlaying)
+                }
+
+                // Naya video / video ka size badle to 16:9, 4:3, Centre dobara lagao
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    applyForced()
+                    playerView.post { applyForced() }
+                }
+
+                override fun onRenderedFirstFrame() {
+                    applyForced()
                 }
             })
             keepOn(c.isPlaying)
@@ -361,8 +451,14 @@ class MainActivity : Activity() {
         val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; return true }
 
-            // Screen par kahin bhi ek dafa dabayein: chal rahi ho to pause, ruki ho to play
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
+            // Ek dafa dabana: player ke buttons nazar aayen / chhup jayen
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (playerView.isControllerFullyVisible) hideUi() else showUi()
+                return true
+            }
+
+            // Do dafa jaldi se dabana (double tap): chal rahi ho to pause, ruki ho to play
+            override fun onDoubleTap(e: MotionEvent): Boolean {
                 val c = controller ?: return true
                 if (c.isPlaying) {
                     c.pause()
@@ -443,5 +539,51 @@ class MainActivity : Activity() {
             }
             true
         }
+    }
+}
+
+
+// VLC jaisa screen-fit icon: gol kinare wala dabba aur andar do kone ke nishan.
+// Dabane par narangi gol ghera aata hai.
+private class AspectIcon(ctx: Context) : View(ctx) {
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.WHITE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFFE67E22.toInt()
+    }
+
+    init {
+        isClickable = true
+    }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val s = minOf(width, height).toFloat()
+        val x0 = (width - s) / 2f
+        val y0 = (height - s) / 2f
+        if (isPressed) c.drawCircle(x0 + s / 2f, y0 + s / 2f, s / 2f, glow)
+        line.strokeWidth = s * 0.07f
+        val l = x0 + s * 0.20f
+        val t = y0 + s * 0.28f
+        val r = x0 + s * 0.80f
+        val b = y0 + s * 0.72f
+        c.drawRoundRect(l, t, r, b, s * 0.07f, s * 0.07f, line)
+        val gap = s * 0.09f
+        val len = s * 0.13f
+        // oopar baayen kone ka nishan
+        c.drawLine(l + gap, t + gap + len, l + gap, t + gap, line)
+        c.drawLine(l + gap, t + gap, l + gap + len, t + gap, line)
+        // neeche daayen kone ka nishan
+        c.drawLine(r - gap, b - gap - len, r - gap, b - gap, line)
+        c.drawLine(r - gap, b - gap, r - gap - len, b - gap, line)
     }
 }
