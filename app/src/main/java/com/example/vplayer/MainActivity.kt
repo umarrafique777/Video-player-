@@ -2,26 +2,22 @@ package com.example.vplayer
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -44,10 +40,9 @@ class MainActivity : Activity() {
     private var pendingHolder = false
     private var external = false
     private var resumeOnStart = false
+    private var notifAsked = false
     private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
-
-    private var rotMode = 0
 
     private var mode = 0
     private var seekMs = 0L
@@ -57,33 +52,11 @@ class MainActivity : Activity() {
         if (controller?.isPlaying == true) bar.visibility = View.GONE
     }
 
+    // Buttons neeche se kitni oopar hon (dp). Video ki seek-bar se na takraye is liye 100.
+    private val barBottomDp = 100
+
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    // ===== Buttons ka andaaz yahan se badlein =====
-    private fun mkBtn(label: String, action: () -> Unit): Button {
-        val b = Button(this)
-        b.text = label
-        b.setAllCaps(false)
-        b.textSize = 13f                       // lafz ka size
-        b.setTextColor(Color.WHITE)            // lafz ka rang
-        b.minWidth = 0
-        b.minimumWidth = 0
-        b.minHeight = 0
-        b.minimumHeight = 0
-        b.setPadding(dp(12), dp(8), dp(12), dp(8))
-        val bg = GradientDrawable()
-        bg.cornerRadius = dp(20).toFloat()     // kone kitne gol hon
-        bg.setColor(0xAA202020.toInt())        // button ka rang (AA = halka sa transparent)
-        bg.setStroke(dp(1), 0x55FFFFFF)        // kinara
-        b.background = bg
-        val lp = LinearLayout.LayoutParams(-2, -2)
-        lp.setMargins(dp(4), 0, dp(4), 0)
-        b.layoutParams = lp
-        b.setOnClickListener { action() }
-        return b
-    }
-    // ===== Buttons ka andaaz khatam =====
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,24 +76,22 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.addView(mkBtn("🖼 " + t("gallery")) { openGallery(false, false) })
-        bar.addView(mkBtn("🎵 " + t("audio")) { openGallery(true, false) })
-        bar.addView(mkBtn("⚙") { openSettings() })
-        bar.addView(mkBtn("📂 " + t("file")) { pickFile() })
-        val blp = FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END)
-        blp.setMargins(0, dp(6), dp(6), 0)
+        // Buttons ab NEECHE hain
+        bar = buildBar(
+            this,
+            onVideo = { openGallery(false, false) },
+            onAudio = { openGallery(true, false) },
+            onSettings = { openSettings() },
+            onFile = { pickFile() }
+        )
+        val blp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        blp.setMargins(0, 0, 0, dp(barBottomDp))
         root.addView(bar, blp)
         setContentView(root)
 
-        rotMode = prefs.getInt("rot", 0)
-        applyRotation()
+        applyRotation(this)
         setupGestures()
-
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        installBack(this) { handleBack() }
 
         if (savedInstanceState == null) {
             val ext = uriFromIntent(intent)
@@ -152,6 +123,16 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
     }
 
+    // Notification ki ijazat pehli dafa video chalne par poochi jati hai,
+    // taake gallery ki ijazat ke saath takrao na ho.
+    private fun askNotif() {
+        if (notifAsked) return
+        notifAsked = true
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
     private fun openGallery(audioMode: Boolean, exitOnRoot: Boolean) {
         startActivityForResult(
             Intent(this, GalleryActivity::class.java)
@@ -161,65 +142,12 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun rotName(i: Int) = t(arrayOf("rot_auto", "rot_portrait", "rot_landscape")[i])
-
-    private fun choose(titleKey: String, names: Array<String>, cur: Int, onPick: (Int) -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle(t(titleKey))
-            .setSingleChoiceItems(names, cur) { d, which ->
-                d.dismiss()
-                onPick(which)
-            }
-            .show()
-    }
-
     private fun openSettings() {
-        val grid = prefs.getBoolean("grid", false)
-        val lang = prefs.getString("lang", "en")
-        val items = arrayOf(
-            t("rotation") + ": " + rotName(rotMode),
-            t("view") + ": " + t(if (grid) "grid" else "list"),
-            t("on_end") + ": " + t("end" + prefs.getInt("end", 0)),
-            t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
-            t("language") + ": " + (if (lang == "ur") "اردو" else "English")
-        )
-        AlertDialog.Builder(this)
-            .setTitle(t("settings"))
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> choose("rotation", Array(3) { rotName(it) }, rotMode) {
-                        rotMode = it
-                        prefs.edit().putInt("rot", it).apply()
-                        applyRotation()
-                    }
-                    1 -> choose(
-                        "view", arrayOf(t("list"), t("grid")),
-                        if (grid) 1 else 0
-                    ) { prefs.edit().putBoolean("grid", it == 1).apply() }
-                    2 -> choose(
-                        "on_end", Array(3) { t("end$it") }, prefs.getInt("end", 0)
-                    ) { prefs.edit().putInt("end", it).apply() }
-                    3 -> choose(
-                        "startup", Array(2) { t("start$it") }, prefs.getInt("startup", 0)
-                    ) { prefs.edit().putInt("startup", it).apply() }
-                    4 -> choose(
-                        "language", arrayOf("English", "اردو"),
-                        if (lang == "ur") 1 else 0
-                    ) {
-                        prefs.edit().putString("lang", if (it == 1) "ur" else "en").apply()
-                        recreate()
-                    }
-                }
+        showSettingsDialog(this) { k ->
+            when (k) {
+                "rot" -> applyRotation(this)
+                "lang" -> recreate()
             }
-            .setNegativeButton(t("close"), null)
-            .show()
-    }
-
-    private fun applyRotation() {
-        requestedOrientation = when (rotMode) {
-            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
     }
 
@@ -256,7 +184,14 @@ class MainActivity : Activity() {
         val f = MediaController.Builder(this, token).buildAsync()
         controllerFuture = f
         f.addListener({
-            val c = f.get()
+            // Agar Activity itni jaldi band/peeche chali gayi ke controller ban hi nahi paya
+            // (gallery foran khulne par aisa hota hai), to yahan crash hota tha. Ab ye check hai.
+            if (f.isCancelled || controllerFuture !== f) return@addListener
+            val c = try {
+                f.get()
+            } catch (_: Exception) {
+                return@addListener
+            }
             controller = c
             playerView.player = c
             c.addListener(object : Player.Listener {
@@ -274,9 +209,11 @@ class MainActivity : Activity() {
                 playFromHolder()
             } else if (p != null) {
                 play(p); pendingUri = null
-            } else if (resumeOnStart && c.mediaItemCount == 0) {
+            } else if (resumeOnStart) {
                 resumeOnStart = false
-                restorePlayback(this, c)
+                if (c.mediaItemCount == 0 && !restorePlayback(this, c)) {
+                    openGallery(prefs.getString("lastKind", "v") == "a", true)
+                }
             }
         }, { r -> main.post(r) })
     }
@@ -284,18 +221,24 @@ class MainActivity : Activity() {
     override fun onStop() {
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         controller = null
         super.onStop()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    // Player se back: video ruk jaye aur gallery khule
+    private fun handleBack() {
         controller?.pause()
         if (external) {
-            super.onBackPressed()
+            finish()
             return
         }
         openGallery(prefs.getString("lastKind", "v") == "a", true)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleBack()
     }
 
     private fun pickFile() {
@@ -325,6 +268,7 @@ class MainActivity : Activity() {
     }
 
     private fun play(uri: Uri) {
+        askNotif()
         controller?.run {
             setMediaItem(makeItem(uri.toString(), null))
             prepare(); play()
@@ -335,6 +279,7 @@ class MainActivity : Activity() {
         val c = controller ?: return
         val u = PlaylistHolder.uris
         if (u.isEmpty()) return
+        askNotif()
         val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
         c.setMediaItems(items, PlaylistHolder.index.coerceIn(0, items.size - 1), 0L)
         c.prepare()
