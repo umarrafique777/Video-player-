@@ -269,8 +269,9 @@ class MainActivity : Activity() {
 
     private fun play(uri: Uri) {
         askNotif()
+        val start = getVideoPos(this, uri.toString())   // pichli dafa jahan chhoda tha
         controller?.run {
-            setMediaItem(makeItem(uri.toString(), null))
+            setMediaItem(makeItem(uri.toString(), null), start)
             prepare(); play()
         }
     }
@@ -281,7 +282,9 @@ class MainActivity : Activity() {
         if (u.isEmpty()) return
         askNotif()
         val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
-        c.setMediaItems(items, PlaylistHolder.index.coerceIn(0, items.size - 1), 0L)
+        val idx = PlaylistHolder.index.coerceIn(0, items.size - 1)
+        val start = getVideoPos(this, u[idx])           // pichli dafa jahan chhoda tha
+        c.setMediaItems(items, idx, start)
         c.prepare()
         c.play()
         PlaylistHolder.uris = emptyList()
