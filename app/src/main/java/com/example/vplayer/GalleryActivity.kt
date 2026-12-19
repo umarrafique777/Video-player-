@@ -546,4 +546,237 @@ class GalleryActivity : Activity() {
         rows.add(Row("+ " + t("new_pl"), "", null, null, 3))
         for (p in Playlists.load(this)) {
             val first = p.items.firstOrNull()
-            val fi = first?.let { Item(parseMediaId(it.uri), it.
+            val fi = first?.let { Item(parseMediaId(it.uri), it.name, "", 0L, it.uri, it.audio) }
+            rows.add(Row("📋 " + p.name, "${p.items.size} " + t("items"), fi, p.id, 2))
+        }
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+    }
+
+    private fun showPlaylist(id: String) {
+        val pl = Playlists.load(this).firstOrNull { it.id == id }
+        if (pl == null) {
+            showPlaylists()
+            return
+        }
+        current = id
+        header.text = pl.name
+        toolbar.visibility = View.VISIBLE
+        updateToolbar()
+        val last = Playlists.lastIdx(this, id)
+        rows.clear()
+        for ((i, p) in pl.items.withIndex()) {
+            val ti = Item(parseMediaId(p.uri), p.name, "", 0L, p.uri, p.audio)
+            rows.add(
+                Row(
+                    (if (i == last) "▶ " else "") + p.name,
+                    t(if (p.audio) "audio_title" else "video"),
+                    ti, null, 1, i
+                )
+            )
+        }
+        if (pl.items.isEmpty()) Toast.makeText(this, t("empty_pl"), Toast.LENGTH_SHORT).show()
+        rowAdapter.notifyDataSetChanged()
+        restoreScroll()
+    }
+
+    private fun updateToolbar() {
+        tbMode.text = t("on_end") + ": " + t("m" + prefs.getInt("end", 0))
+    }
+
+    private fun chooseEndMode() {
+        AlertDialog.Builder(this)
+            .setTitle(t("on_end"))
+            .setSingleChoiceItems(Array(3) { t("end$it") }, prefs.getInt("end", 0)) { d, which ->
+                d.dismiss()
+                prefs.edit().putInt("end", which).apply()
+                updateToolbar()
+            }
+            .show()
+    }
+
+    // start == null: pichli dafa jahan chhoda tha wahin se. Warna chuna hua item.
+    private fun playPlaylist(start: Int?) {
+        val id = current ?: return
+        val pl = Playlists.load(this).firstOrNull { it.id == id } ?: return
+        if (pl.items.isEmpty()) {
+            Toast.makeText(this, t("empty_pl"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val idx = (start ?: Playlists.lastIdx(this, id)).coerceIn(0, pl.items.size - 1)
+        PlaylistHolder.uris = pl.items.map { it.uri }
+        PlaylistHolder.names = pl.items.map { it.name }
+        PlaylistHolder.index = idx
+        PlaylistHolder.playlistId = id
+        prefs.edit().putString("lastFolder", id).putString("lastKind", "p").apply()
+        setResult(RESULT_OK, Intent())
+        finish()
+    }
+
+    private fun askName(initial: String, onOk: (String) -> Unit) {
+        val et = EditText(this)
+        et.setText(initial)
+        et.setSingleLine(true)
+        et.hint = t("pl_name")
+        et.setPadding(dp(20), dp(14), dp(20), dp(14))
+        AlertDialog.Builder(this)
+            .setTitle(t("pl_name"))
+            .setView(et)
+            .setPositiveButton(t("ok")) { _, _ ->
+                val n = et.text.toString().trim()
+                if (n.isNotEmpty()) onOk(n)
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun choosePlaylistFor(items: List<Item>) {
+        val pitems = items.map { PItem(it.uri, it.name.substringBeforeLast('.'), it.audio) }
+        val pls = Playlists.load(this)
+        val names = ArrayList<String>()
+        names.add("+ " + t("new_pl"))
+        for (p in pls) names.add(p.name)
+        AlertDialog.Builder(this)
+            .setTitle(t("add_to_pl"))
+            .setItems(names.toTypedArray()) { _, w ->
+                if (w == 0) {
+                    askName("") { n ->
+                        val pl = Playlists.create(this, n)
+                        val c = Playlists.addItems(this, pl.id, pitems)
+                        Toast.makeText(this, t("added") + " ($c)", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val c = Playlists.addItems(this, pls[w - 1].id, pitems)
+                    Toast.makeText(this, t("added") + " ($c)", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun playlistOptions(id: String) {
+        val pl = Playlists.load(this).firstOrNull { it.id == id } ?: return
+        AlertDialog.Builder(this)
+            .setTitle(pl.name)
+            .setItems(arrayOf(t("rename"), t("delete"))) { _, w ->
+                if (w == 0) {
+                    askName(pl.name) { n ->
+                        Playlists.rename(this, id, n)
+                        showPlaylists()
+                    }
+                } else {
+                    Playlists.delete(this, id)
+                    showPlaylists()
+                }
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun itemOptions(idx: Int) {
+        val id = current ?: return
+        AlertDialog.Builder(this)
+            .setItems(arrayOf(t("remove"))) { _, _ ->
+                Playlists.removeAt(this, id, idx)
+                showPlaylist(id)
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    // ===================== Click / lamba click =====================
+
+    private fun onRow(r: Row) {
+        saveScroll()
+        when (r.type) {
+            0 -> showItems(r.key ?: return)
+            2 -> showPlaylist(r.key ?: return)
+            3 -> askName("") { n ->
+                Playlists.create(this, n)
+                showPlaylists()
+            }
+            1 -> if (mode == 2) playPlaylist(r.index) else playFolderItem(r)
+        }
+    }
+
+    private fun playFolderItem(r: Row) {
+        val cur = current
+        val list = all.filter { it.bucket == cur }
+        PlaylistHolder.uris = list.map { it.uri }
+        PlaylistHolder.names = list.map { it.name.substringBeforeLast('.') }
+        PlaylistHolder.index = list.indexOfFirst { it.id == r.item?.id }.coerceAtLeast(0)
+        PlaylistHolder.playlistId = ""
+        prefs.edit()
+            .putString("lastFolder", cur)
+            .putString("lastKind", if (isAudio) "a" else "v")
+            .apply()
+        setResult(RESULT_OK, Intent())
+        finish()
+    }
+
+    // Dabaye rakhne par: playlist mein shamil karo / naam badlo / hatao
+    private fun onRowLong(r: Row) {
+        when {
+            r.type == 0 && mode != 2 -> choosePlaylistFor(all.filter { it.bucket == r.key })
+            r.type == 1 && mode != 2 -> r.item?.let { choosePlaylistFor(listOf(it)) }
+            r.type == 2 -> playlistOptions(r.key ?: return)
+            r.type == 1 && mode == 2 -> itemOptions(r.index)
+        }
+    }
+
+    // ===================== Scroll ki jagah yaad rakhna =====================
+
+    private fun scrollKey(): String = "$mode|" + (current ?: "\u0000root")
+
+    private fun saveScroll() {
+        if (!loaded || rows.isEmpty()) return
+        val lv = listV as? AbsListView ?: return
+        val first = lv.firstVisiblePosition
+        val top = lv.getChildAt(0)?.top ?: 0
+        getSharedPreferences("vp_scroll", MODE_PRIVATE).edit()
+            .putString(scrollKey(), "$first,$top").apply()
+    }
+
+    private fun restoreScroll() {
+        val s = getSharedPreferences("vp_scroll", MODE_PRIVATE).getString(scrollKey(), null) ?: return
+        val p = s.split(",")
+        val idx = (p[0].toIntOrNull() ?: return).coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+        val top = p.getOrNull(1)?.toIntOrNull() ?: 0
+        listV.post {
+            when (val v = listV) {
+                is ListView -> v.setSelectionFromTop(idx, top)
+                is GridView -> v.setSelection(idx)
+            }
+        }
+    }
+
+    override fun onPause() {
+        saveScroll()
+        super.onPause()
+    }
+
+    // ===================== Back =====================
+    // Folder/playlist ke andar ho to list par. List par ho to app peeche chali jaye
+    // aur phone ki home screen khule (app band nahi hoti).
+    private fun handleBack() {
+        if (current != null) {
+            saveScroll()
+            showRoot()
+        } else if (exitOnRoot) {
+            moveTaskToBack(true)
+        } else {
+            setResult(RESULT_CANCELED)
+            finish()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        handleBack()
+    }
+
+    override fun onDestroy() {
+        pool.shutdownNow()
+        super.onDestroy()
+    }
+}
