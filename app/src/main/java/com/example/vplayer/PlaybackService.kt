@@ -552,4 +552,183 @@ fun savePlayback(ctx: Context, p: Player) {
     if (n == 0) return
     val uris = StringBuilder()
     val names = StringBuilder()
-    for
+    for (i in 0 until n) {
+        val mi = p.getMediaItemAt(i)
+        if (i > 0) { uris.append('\n'); names.append('\n') }
+        uris.append(mi.localConfiguration?.uri?.toString() ?: "")
+        names.append((mi.mediaMetadata.title ?: "").toString().replace('\n', ' '))
+    }
+    ctx.getSharedPreferences("vp", Context.MODE_PRIVATE).edit()
+        .putString("uris", uris.toString())
+        .putString("names", names.toString())
+        .putInt("idx", p.currentMediaItemIndex)
+        .putLong("pos", p.currentPosition)
+        .apply()
+    savePlaylistIdx(ctx, p)
+}
+
+fun restorePlayback(ctx: Context, p: Player): Boolean {
+    val sp = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
+    val saved = sp.getString("uris", null)
+    if (saved.isNullOrEmpty()) return false
+    val u = saved.split("\n")
+    val n = (sp.getString("names", "") ?: "").split("\n")
+    val savedIdx = sp.getInt("idx", 0)
+    val pos = sp.getLong("pos", 0L)
+    val items = ArrayList<MediaItem>()
+    var newIdx = 0
+    for (i in u.indices) {
+        if (u[i].isBlank()) continue
+        if (i == savedIdx) newIdx = items.size
+        items.add(makeItem(u[i], n.getOrNull(i)))
+    }
+    if (items.isEmpty()) return false
+    return try {
+        p.setMediaItems(items, newIdx, pos)
+        p.prepare()
+        p.play()
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+// ===== Har video ki alag jagah yaad rakhna (resume) =====
+
+private const val POS_FILE = "vp_pos"
+
+fun getVideoPos(ctx: Context, uri: String): Long =
+    ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE).getLong(uri, 0L)
+
+fun putVideoPos(ctx: Context, uri: String, pos: Long) {
+    val sp = ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE)
+    val e = sp.edit()
+    if (sp.all.size > 500) e.clear()   // list had na barhe
+    e.putLong(uri, pos).apply()
+}
+
+fun clearVideoPos(ctx: Context, uri: String) {
+    ctx.getSharedPreferences(POS_FILE, Context.MODE_PRIVATE).edit().remove(uri).apply()
+}
+
+// Maujooda video ki jagah save karo. Khatam hone ke qareeb ho to mita do (agli dafa shuru se chale).
+fun saveVideoPos(ctx: Context, p: Player) {
+    val uri = p.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+    val pos = p.currentPosition
+    val dur = p.duration
+    if (p.playbackState == Player.STATE_ENDED || (dur > 0 && pos > dur - 10000)) {
+        clearVideoPos(ctx, uri)
+        return
+    }
+    if (pos < 5000) return
+    putVideoPos(ctx, uri, pos)
+}
+
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private var exo: ExoPlayer? = null
+    private val h = Handler(Looper.getMainLooper())
+
+    // Video chalte waqt har 5 second baad jagah save hoti hai
+    private val saver = object : Runnable {
+        override fun run() {
+            exo?.let {
+                savePlayback(this@PlaybackService, it)
+                saveVideoPos(this@PlaybackService, it)
+            }
+            h.postDelayed(this, 5000)
+        }
+    }
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "end") applyEnd()
+    }
+
+    private fun applyEnd() {
+        val p = exo ?: return
+        val m = getSharedPreferences("vp", MODE_PRIVATE).getInt("end", 0)
+        p.setPauseAtEndOfMediaItems(m == 1)
+        p.setRepeatMode(if (m == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .setUsage(C.USAGE_MEDIA).build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        exo = player
+
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                h.removeCallbacks(saver)
+                if (isPlaying) h.postDelayed(saver, 5000)
+                else {
+                    savePlayback(this@PlaybackService, player)
+                    saveVideoPos(this@PlaybackService, player)
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                savePlayback(this@PlaybackService, player)
+            }
+
+            // Video badalne par purani video ki jagah save hoti hai.
+            // Khud khatam ho kar agli chali ho to purani ki jagah mit jati hai.
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                val o = oldPosition.mediaItem?.localConfiguration?.uri?.toString() ?: return
+                val n = newPosition.mediaItem?.localConfiguration?.uri?.toString()
+                if (o == n) return
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    clearVideoPos(this@PlaybackService, o)
+                } else if (oldPosition.positionMs >= 5000) {
+                    putVideoPos(this@PlaybackService, o, oldPosition.positionMs)
+                }
+            }
+        })
+
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+
+        applyEnd()
+        getSharedPreferences("vp", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        session?.player?.let { p ->
+            savePlayback(this, p)
+            saveVideoPos(this, p)
+            p.pause()
+        }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        h.removeCallbacks(saver)
+        getSharedPreferences("vp", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefListener)
+        session?.run {
+            savePlayback(this@PlaybackService, player)
+            saveVideoPos(this@PlaybackService, player)
+            player.release()
+            release()
+        }
+        session = null
+        exo = null
+        super.onDestroy()
+    }
+}
