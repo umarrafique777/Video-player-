@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
@@ -13,14 +14,17 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
@@ -31,11 +35,16 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
+    private lateinit var rotateBtn: Button
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingUri: Uri? = null
     private val main = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
+
+    private var rotMode = 0
+    private val rotNames = arrayOf("Auto", "Portrait", "Landscape")
 
     private var mode = 0
     private var seekMs = 0L
@@ -61,12 +70,26 @@ class MainActivity : Activity() {
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         val pick = Button(this).apply {
-            text = "Video / Audio chunen"
+            text = "Video chunen"
             setOnClickListener { pickFile() }
         }
-        root.addView(pick, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        rotateBtn = Button(this).apply {
+            setOnClickListener {
+                rotMode = (rotMode + 1) % 3
+                prefs.edit().putInt("rot", rotMode).apply()
+                applyRotation()
+            }
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(rotateBtn)
+            addView(pick)
+        }
+        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         setContentView(root)
 
+        rotMode = prefs.getInt("rot", 0)
+        applyRotation()
         setupGestures()
 
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -74,6 +97,40 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
         if (intent?.action == Intent.ACTION_VIEW) pendingUri = intent.data
+    }
+
+    private fun applyRotation() {
+        requestedOrientation = when (rotMode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
+        rotateBtn.text = "Rotate: " + rotNames[rotMode]
+    }
+
+    private fun keepOn(on: Boolean) {
+        val f = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (on) window.addFlags(f) else window.clearFlags(f)
+    }
+
+    private fun saveState() {
+        controller?.let { c ->
+            val u = c.currentMediaItem?.localConfiguration?.uri
+            if (u != null) {
+                prefs.edit().putString("uri", u.toString())
+                    .putLong("pos", c.currentPosition).apply()
+            }
+        }
+    }
+
+    private fun restoreLast(c: MediaController) {
+        val s = prefs.getString("uri", null) ?: return
+        val pos = prefs.getLong("pos", 0L)
+        try {
+            c.setMediaItem(MediaItem.fromUri(Uri.parse(s)), pos)
+            c.prepare()
+            c.play()
+        } catch (_: Exception) {}
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -87,13 +144,24 @@ class MainActivity : Activity() {
         val f = MediaController.Builder(this, token).buildAsync()
         controllerFuture = f
         f.addListener({
-            controller = f.get()
-            playerView.player = controller
-            pendingUri?.let { play(it); pendingUri = null }
+            val c = f.get()
+            controller = c
+            playerView.player = c
+            c.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) { keepOn(isPlaying) }
+            })
+            keepOn(c.isPlaying)
+            val p = pendingUri
+            if (p != null) {
+                play(p); pendingUri = null
+            } else if (c.mediaItemCount == 0) {
+                restoreLast(c)
+            }
         }, { r -> main.post(r) })
     }
 
     override fun onStop() {
+        saveState()
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
