@@ -90,6 +90,7 @@ class MainActivity : Activity() {
         setContentView(root)
 
         applyRotation(this)
+        applyBrightness(this)
         setupGestures()
         installBack(this) { handleBack() }
 
@@ -146,6 +147,7 @@ class MainActivity : Activity() {
         showSettingsDialog(this) { k ->
             when (k) {
                 "rot" -> applyRotation(this)
+                "bright" -> applyBrightness(this)
                 "lang" -> recreate()
             }
         }
@@ -314,9 +316,13 @@ class MainActivity : Activity() {
                 when (mode) {
                     1 -> {
                         val lp = window.attributes
-                        val cur = if (lp.screenBrightness < 0) 0.5f else lp.screenBrightness
-                        lp.screenBrightness = (cur + dy / h * 1.2f).coerceIn(0.01f, 1f)
+                        // Auto mode mein phone ki asli brightness se shuru karo, 50% se nahi
+                        val cur = if (lp.screenBrightness < 0) sysBrightness(this@MainActivity) else lp.screenBrightness
+                        val nv = (cur + dy / h * 1.2f).coerceIn(0.01f, 1f)
+                        lp.screenBrightness = nv
                         window.attributes = lp
+                        // Swipe karne par Manual mode ban jata hai. Wapis Auto Settings se hoga.
+                        prefs.edit().putInt("bright", 1).putFloat("bval", nv).apply()
                         show(t("brightness") + ": ${(lp.screenBrightness * 100).toInt()}%")
                     }
                     2 -> {
