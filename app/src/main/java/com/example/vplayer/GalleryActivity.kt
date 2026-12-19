@@ -4,8 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -113,23 +113,35 @@ class GalleryActivity : Activity() {
         return cell
     }
 
+    @Suppress("DEPRECATION")
     private fun loadThumb(iv: ImageView, v: Item) {
         iv.tag = v.id
         iv.scaleType = ImageView.ScaleType.CENTER
         iv.setBackgroundColor(0xFF222222.toInt())
         if (isAudio) iv.setImageResource(android.R.drawable.ic_media_play) else iv.setImageBitmap(null)
-        if (Build.VERSION.SDK_INT < 29) return
-        pool.execute {
-            try {
-                val uri = ContentUris.withAppendedId(baseUri(), v.id)
-                val bmp = contentResolver.loadThumbnail(uri, Size(240, 160), null)
-                ui.post {
-                    if (iv.tag == v.id) {
-                        iv.scaleType = ImageView.ScaleType.CENTER_CROP
-                        iv.setImageBitmap(bmp)
+        try {
+            pool.execute {
+                try {
+                    val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 29) {
+                        val uri = ContentUris.withAppendedId(baseUri(), v.id)
+                        contentResolver.loadThumbnail(uri, Size(240, 160), null)
+                    } else if (!isAudio) {
+                        MediaStore.Video.Thumbnails.getThumbnail(
+                            contentResolver, v.id, MediaStore.Video.Thumbnails.MINI_KIND, null
+                        )
+                    } else null
+                    if (bmp != null) {
+                        ui.post {
+                            if (iv.tag == v.id) {
+                                iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                                iv.setImageBitmap(bmp)
+                            }
+                        }
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+            // Activity band ho chuki ho to pool kaam nahi karta, koi masla nahi
         }
     }
 
@@ -146,11 +158,8 @@ class GalleryActivity : Activity() {
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
         grid = prefs.getBoolean("grid", false)
 
-        requestedOrientation = when (prefs.getInt("rot", 0)) {
-            1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-        }
+        applyRotation(this)
+        installBack(this) { handleBack() }
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -170,13 +179,13 @@ class GalleryActivity : Activity() {
         denyBox.setPadding(dp(24), dp(24), dp(24), dp(24))
         denyBox.visibility = View.GONE
         denyBox.addView(TextView(this).apply {
-            text = tr(this@GalleryActivity, "perm_needed")
+            text = t("perm_needed")
             setTextColor(Color.WHITE)
             textSize = 16f
             gravity = Gravity.CENTER
         })
         denyBox.addView(Button(this).apply {
-            text = tr(this@GalleryActivity, "open_settings")
+            text = t("open_settings")
             setOnClickListener { openAppSettings() }
         })
         root.addView(denyBox, LinearLayout.LayoutParams(-1, -2))
@@ -195,7 +204,26 @@ class GalleryActivity : Activity() {
             l.setOnItemClickListener { _, _, pos, _ -> onRow(rows[pos]) }
             listV = l
         }
-        root.addView(listV, LinearLayout.LayoutParams(-1, -1))
+        root.addView(listV, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // Neeche wali buttons ki patti
+        val bar = buildBar(
+            this,
+            onVideo = { switchKind(false) },
+            onAudio = { switchKind(true) },
+            onSettings = {
+                showSettingsDialog(this) { k ->
+                    when (k) {
+                        "rot" -> applyRotation(this)
+                        "grid", "lang" -> recreate()
+                    }
+                }
+            },
+            onFile = { pickFile() }
+        )
+        bar.setPadding(dp(6), dp(8), dp(6), dp(12))
+        root.addView(bar, LinearLayout.LayoutParams(-1, -2))
+
         setContentView(root)
 
         if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
@@ -223,6 +251,47 @@ class GalleryActivity : Activity() {
         )
     }
 
+    // Video aur Audio gallery ke darmiyan badalna
+    private fun switchKind(audio: Boolean) {
+        if (isAudio == audio) {
+            if (loaded) showFolders()
+            return
+        }
+        isAudio = audio
+        loaded = false
+        current = null
+        all.clear()
+        rows.clear()
+        rowAdapter.notifyDataSetChanged()
+        header.text = if (isAudio) t("audio_title") else t("video_gallery")
+        if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
+        }
+        startActivityForResult(i, 100)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
+            val u = data.data!!
+            try {
+                contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            PlaylistHolder.uris = listOf(u.toString())
+            PlaylistHolder.names = emptyList()
+            PlaylistHolder.index = 0
+            setResult(RESULT_OK, Intent())
+            finish()
+        }
+    }
+
     private fun load() {
         loaded = true
         denyBox.visibility = View.GONE
@@ -239,12 +308,16 @@ class GalleryActivity : Activity() {
         )
         val sort = if (isAudio) MediaStore.MediaColumns.DISPLAY_NAME + " ASC"
         else MediaStore.MediaColumns.DATE_ADDED + " DESC"
-        contentResolver.query(baseUri(), proj, null, null, sort)?.use { c ->
-            while (c.moveToNext()) {
-                var b = c.getString(2) ?: "Other"
-                if (Build.VERSION.SDK_INT < 29) b = b.substringBeforeLast('/').substringAfterLast('/')
-                all.add(Item(c.getLong(0), c.getString(1) ?: "file", b, c.getLong(3)))
+        try {
+            contentResolver.query(baseUri(), proj, null, null, sort)?.use { c ->
+                while (c.moveToNext()) {
+                    var b = c.getString(2) ?: "Other"
+                    if (Build.VERSION.SDK_INT < 29) b = b.substringBeforeLast('/').substringAfterLast('/')
+                    all.add(Item(c.getLong(0), c.getString(1) ?: "file", b, c.getLong(3)))
+                }
             }
+        } catch (_: Exception) {
+            // Parmission ya database ka masla ho to crash ke bajaye khali list dikhao
         }
         if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
         showFolders()
@@ -299,11 +372,22 @@ class GalleryActivity : Activity() {
         finish()
     }
 
+    // Back: folder ke andar ho to folder list par. Folder list par ho to
+    // app peeche chali jaye aur phone ki home screen khule (app band nahi hoti).
+    private fun handleBack() {
+        if (current != null) {
+            showFolders()
+        } else if (exitOnRoot) {
+            moveTaskToBack(true)
+        } else {
+            setResult(RESULT_CANCELED)
+            finish()
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (current != null) showFolders()
-        else if (exitOnRoot) finishAffinity()
-        else super.onBackPressed()
+        handleBack()
     }
 
     override fun onDestroy() {
