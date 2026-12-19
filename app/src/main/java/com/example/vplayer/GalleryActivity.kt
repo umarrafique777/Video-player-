@@ -19,6 +19,7 @@ import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.GridView
@@ -159,6 +160,7 @@ class GalleryActivity : Activity() {
         grid = prefs.getBoolean("grid", false)
 
         applyRotation(this)
+        applyBrightness(this)
         installBack(this) { handleBack() }
 
         val root = LinearLayout(this)
@@ -215,6 +217,7 @@ class GalleryActivity : Activity() {
                 showSettingsDialog(this) { k ->
                     when (k) {
                         "rot" -> applyRotation(this)
+                        "bright" -> applyBrightness(this)
                         "grid", "lang" -> recreate()
                     }
                 }
@@ -257,6 +260,7 @@ class GalleryActivity : Activity() {
             if (loaded) showFolders()
             return
         }
+        saveScroll()
         isAudio = audio
         loaded = false
         current = null
@@ -330,6 +334,38 @@ class GalleryActivity : Activity() {
         }
     }
 
+    // ===== Scroll ki jagah yaad rakhna =====
+    // Har folder ki (aur folder list ki) scroll jagah alag save hoti hai.
+    private fun scrollKey(): String =
+        (if (isAudio) "a|" else "v|") + (current ?: "\u0000root")
+
+    private fun saveScroll() {
+        if (!loaded || rows.isEmpty()) return
+        val lv = listV as? AbsListView ?: return
+        val first = lv.firstVisiblePosition
+        val top = lv.getChildAt(0)?.top ?: 0
+        getSharedPreferences("vp_scroll", MODE_PRIVATE).edit()
+            .putString(scrollKey(), "$first,$top").apply()
+    }
+
+    private fun restoreScroll() {
+        val s = getSharedPreferences("vp_scroll", MODE_PRIVATE).getString(scrollKey(), null) ?: return
+        val p = s.split(",")
+        val idx = (p[0].toIntOrNull() ?: return).coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+        val top = p.getOrNull(1)?.toIntOrNull() ?: 0
+        listV.post {
+            when (val v = listV) {
+                is ListView -> v.setSelectionFromTop(idx, top)
+                is GridView -> v.setSelection(idx)
+            }
+        }
+    }
+
+    override fun onPause() {
+        saveScroll()
+        super.onPause()
+    }
+
     private fun fmt(ms: Long): String {
         val s = ms / 1000
         return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
@@ -345,6 +381,7 @@ class GalleryActivity : Activity() {
             rows.add(Row("📁 $b", "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit"), l[0], b))
         }
         rowAdapter.notifyDataSetChanged()
+        restoreScroll()
     }
 
     private fun showItems(bucket: String) {
@@ -355,9 +392,11 @@ class GalleryActivity : Activity() {
             rows.add(Row(v.name, fmt(v.dur), v, null))
         }
         rowAdapter.notifyDataSetChanged()
+        restoreScroll()
     }
 
     private fun onRow(r: Row) {
+        saveScroll()
         if (r.bucket != null) { showItems(r.bucket); return }
         val cur = current
         val list = all.filter { it.bucket == cur }
@@ -376,6 +415,7 @@ class GalleryActivity : Activity() {
     // app peeche chali jaye aur phone ki home screen khule (app band nahi hoti).
     private fun handleBack() {
         if (current != null) {
+            saveScroll()
             showFolders()
         } else if (exitOnRoot) {
             moveTaskToBack(true)
