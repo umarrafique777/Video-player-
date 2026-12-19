@@ -1,18 +1,13 @@
-package com.example.vplayer
+lConfiguration?.uri?.toStrinpackage com.example.vplayer
 
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PendingIntent
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -20,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -36,13 +30,13 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 
 object Lang {
     private val en = mapOf(
         "gallery" to "Gallery",
         "audio" to "Audio",
         "file" to "File",
+        "playlist" to "Playlist",
         "settings" to "Settings",
         "close" to "Close",
         "rotation" to "Rotation",
@@ -72,30 +66,31 @@ object Lang {
         "bright_mode" to "Brightness mode",
         "bright_auto" to "Auto (system)",
         "bright_manual" to "Manual (swipe)",
-        "playlist" to "Playlist",
+        // ---- playlist ----
+        "playlists_title" to "Playlists",
         "new_pl" to "New playlist",
-        "pl_name" to "Playlist name",
         "ok" to "OK",
         "cancel" to "Cancel",
-        "add_to_pl" to "Add to playlist",
-        "add_all" to "Add all to playlist",
-        "added" to "Added",
+        "play_all" to "Play all",
+        "add" to "Add",
         "rename" to "Rename",
         "delete" to "Delete",
-        "remove" to "Remove from playlist",
-        "play" to "Play",
+        "remove" to "Remove",
+        "done" to "Done",
+        "all" to "All",
+        "no_pl" to "No playlists yet",
         "empty_pl" to "This playlist is empty",
-        "m0" to "Auto next",
-        "m1" to "Pause",
-        "m2" to "Repeat",
-        "video" to "Video",
-        "items" to "items"
+        "exists" to "A playlist with this name already exists",
+        "items_unit" to "items",
+        "added" to "added",
+        "sure" to "Are you sure you want to delete"
     )
 
     private val ur = mapOf(
         "gallery" to "گیلری",
         "audio" to "آڈیو",
         "file" to "فائل",
+        "playlist" to "پلے لسٹ",
         "settings" to "سیٹنگز",
         "close" to "بند کریں",
         "rotation" to "اسکرین گھمانا",
@@ -125,24 +120,24 @@ object Lang {
         "bright_mode" to "روشنی کا انداز",
         "bright_auto" to "خودکار (سسٹم)",
         "bright_manual" to "دستی (سوائپ)",
-        "playlist" to "پلے لسٹ",
+        // ---- playlist ----
+        "playlists_title" to "پلے لسٹس",
         "new_pl" to "نئی پلے لسٹ",
-        "pl_name" to "پلے لسٹ کا نام",
         "ok" to "ٹھیک ہے",
         "cancel" to "منسوخ",
-        "add_to_pl" to "پلے لسٹ میں شامل کریں",
-        "add_all" to "سب پلے لسٹ میں شامل کریں",
-        "added" to "شامل ہو گیا",
+        "play_all" to "سب چلائیں",
+        "add" to "شامل کریں",
         "rename" to "نام بدلیں",
-        "delete" to "حذف کریں",
-        "remove" to "پلے لسٹ سے ہٹائیں",
-        "play" to "چلائیں",
+        "delete" to "مٹائیں",
+        "remove" to "ہٹائیں",
+        "done" to "مکمل",
+        "all" to "سب",
+        "no_pl" to "ابھی کوئی پلے لسٹ نہیں",
         "empty_pl" to "یہ پلے لسٹ خالی ہے",
-        "m0" to "خودکار اگلی",
-        "m1" to "رک جائے",
-        "m2" to "دوبارہ",
-        "video" to "ویڈیو",
-        "items" to "آئٹمز"
+        "exists" to "اس نام کی پلے لسٹ پہلے سے موجود ہے",
+        "items_unit" to "آئٹمز",
+        "added" to "شامل ہو گئے",
+        "sure" to "کیا آپ واقعی مٹانا چاہتے ہیں"
     )
 
     fun get(ctx: Context, key: String): String {
@@ -154,49 +149,152 @@ object Lang {
 
 fun tr(ctx: Context, key: String): String = Lang.get(ctx, key)
 
-// ===================== Dono screens ke liye shared UI =====================
+// ===================== Playlists ka data =====================
 
-// Button ka andaaz yahan se badlein
-fun mkBtn(ctx: Context, label: String, action: () -> Unit): Button {
+class PEntry(val uri: String, val name: String, val aud: Boolean)
+
+// Saari playlists ek hi jagah (SharedPreferences, JSON ki shakal mein) save hoti hain.
+object Playlists {
+    private const val FILE = "vp_lists"
+    private const val KEY = "data"
+
+    private fun readAll(ctx: Context): LinkedHashMap<String, ArrayList<PEntry>> {
+        val out = LinkedHashMap<String, ArrayList<PEntry>>()
+        val s = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null) ?: return out
+        try {
+            val o = JSONObject(s)
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val arr = o.getJSONArray(name)
+                val l = ArrayList<PEntry>()
+                for (i in 0 until arr.length()) {
+                    val e = arr.getJSONObject(i)
+                    l.add(PEntry(e.getString("u"), e.optString("n", ""), e.optBoolean("a", false)))
+                }
+                out[name] = l
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun writeAll(ctx: Context, m: Map<String, List<PEntry>>) {
+        val o = JSONObject()
+        for ((name, l) in m) {
+            val arr = JSONArray()
+            for (e in l) {
+                arr.put(JSONObject().put("u", e.uri).put("n", e.name).put("a", e.aud))
+            }
+            o.put(name, arr)
+        }
+        ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
+    }
+
+    fun names(ctx: Context): List<String> = readAll(ctx).keys.toList()
+
+    fun get(ctx: Context, name: String): List<PEntry> = readAll(ctx)[name] ?: emptyList()
+
+    fun create(ctx: Context, name: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) return false
+        val m = readAll(ctx)
+        if (m.containsKey(n)) return false
+        m[n] = ArrayList()
+        writeAll(ctx, m)
+        return true
+    }
+
+    fun delete(ctx: Context, name: String) {
+        val m = readAll(ctx)
+        m.remove(name)
+        writeAll(ctx, m)
+    }
+
+    fun rename(ctx: Context, old: String, newName: String): Boolean {
+        val nn = newName.trim()
+        if (nn.isEmpty()) return false
+        val m = readAll(ctx)
+        if (!m.containsKey(old)) return false
+        if (nn != old && m.containsKey(nn)) return false
+        val m2 = LinkedHashMap<String, ArrayList<PEntry>>()
+        for ((k, v) in m) m2[if (k == old) nn else k] = v
+        writeAll(ctx, m2)
+        return true
+    }
+
+    // Kitne naye add hue (pehle se maujood dobara add nahi hote)
+    fun add(ctx: Context, name: String, list: Collection<PEntry>): Int {
+        val m = readAll(ctx)
+        val l = m[name] ?: return 0
+        var n = 0
+        for (e in list) {
+            if (l.none { it.uri == e.uri }) {
+                l.add(e)
+                n++
+            }
+        }
+        writeAll(ctx, m)
+        return n
+    }
+
+    fun removeAt(ctx: Context, name: String, idx: Int) {
+        val m = readAll(ctx)
+        val l = m[name] ?: return
+        if (idx in 0 until l.size) {
+            l.removeAt(idx)
+            writeAll(ctx, m)
+        }
+    }
+}
+
+// ===================== Shared UI =====================
+
+// Button ka andaaz yahan se badlein (ab chhota aur khoobsurat)
+fun mkBtn(ctx: Context, label: String, weighted: Boolean = false, action: () -> Unit): Button {
     val d = ctx.resources.displayMetrics.density
     fun dp(v: Int) = (v * d).toInt()
     val b = Button(ctx)
     b.text = label
     b.setAllCaps(false)
-    b.textSize = 13f                       // lafz ka size
+    b.textSize = 11.5f                     // lafz ka size
     b.setTextColor(Color.WHITE)            // lafz ka rang
+    b.maxLines = 1
     b.minWidth = 0
     b.minimumWidth = 0
     b.minHeight = 0
     b.minimumHeight = 0
-    b.setPadding(dp(12), dp(8), dp(12), dp(8))
-    val bg = GradientDrawable()
-    bg.cornerRadius = dp(20).toFloat()     // kone kitne gol hon
-    bg.setColor(0xAA202020.toInt())        // button ka rang (AA = halka sa transparent)
-    bg.setStroke(dp(1), 0x55FFFFFF)        // kinara
+    b.setPadding(dp(10), dp(6), dp(10), dp(6))
+    b.stateListAnimator = null
+    val bg = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(0xEE3A3A44.toInt(), 0xEE1E1E24.toInt())   // button ka rang (oopar se neeche)
+    )
+    bg.cornerRadius = dp(16).toFloat()     // kone kitne gol hon
+    bg.setStroke(dp(1), 0x44FFFFFF)        // kinara
     b.background = bg
-    val lp = LinearLayout.LayoutParams(-2, -2)
-    lp.setMargins(dp(4), 0, dp(4), 0)
+    val lp = if (weighted) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-2, -2)
+    lp.setMargins(dp(3), 0, dp(3), 0)
     b.layoutParams = lp
     b.setOnClickListener { action() }
     return b
 }
 
-// Neeche wali 4 buttons ki patti (Gallery, Audio, Settings, File)
+// Neeche wali 4 buttons ki patti (Gallery, Audio, Playlist, File) - sirf home screen par
 fun buildBar(
     act: Activity,
     onVideo: () -> Unit,
     onAudio: () -> Unit,
-    onSettings: () -> Unit,
+    onPlaylist: () -> Unit,
     onFile: () -> Unit
 ): LinearLayout {
     val bar = LinearLayout(act)
     bar.orientation = LinearLayout.HORIZONTAL
     bar.gravity = Gravity.CENTER
-    bar.addView(mkBtn(act, "🖼 " + tr(act, "gallery"), onVideo))
-    bar.addView(mkBtn(act, "🎵 " + tr(act, "audio"), onAudio))
-    bar.addView(mkBtn(act, "⚙", onSettings))
-    bar.addView(mkBtn(act, "📂 " + tr(act, "file"), onFile))
+    bar.addView(mkBtn(act, "🖼 " + tr(act, "gallery"), true, onVideo))
+    bar.addView(mkBtn(act, "🎵 " + tr(act, "audio"), true, onAudio))
+    bar.addView(mkBtn(act, "📋 " + tr(act, "playlist"), true, onPlaylist))
+    bar.addView(mkBtn(act, "📂 " + tr(act, "file"), true, onFile))
     return bar
 }
 
@@ -228,7 +326,7 @@ fun applyBrightness(act: Activity) {
     act.window.attributes = lp
 }
 
-// Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang") chalta hai.
+// Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang"/"bright") chalta hai.
 fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val prefs = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
     fun t(k: String) = tr(act, k)
@@ -303,242 +401,6 @@ fun installBack(act: Activity, handler: () -> Unit) {
     }
 }
 
-// ===================== Naye icons (khud bane hue, koi image file nahi chahiye) =====================
-
-class IconView(ctx: Context, t: Int) : View(ctx) {
-    companion object {
-        const val PLAY = 0
-        const val PAUSE = 1
-        const val NEXT = 2
-        const val PREV = 3
-        const val REW = 4
-        const val FWD = 5
-        const val VIDEO = 6
-        const val MUSIC = 7
-        const val LIST = 8
-        const val FILE = 9
-        const val GEAR = 10
-    }
-
-    var type: Int = t
-        set(v) { field = v; invalidate() }
-    var color: Int = Color.WHITE
-        set(v) { field = v; invalidate() }
-
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-
-    private fun fillP() {
-        p.style = Paint.Style.FILL
-        p.color = color
-    }
-
-    private fun strokeP(w: Float) {
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = w
-        p.strokeCap = Paint.Cap.ROUND
-        p.strokeJoin = Paint.Join.ROUND
-        p.color = color
-    }
-
-    // Kone halke gol wala tikon
-    private fun tri(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
-        val path = Path()
-        path.moveTo(x1, y1); path.lineTo(x2, y2); path.lineTo(x3, y3); path.close()
-        fillP(); c.drawPath(path, p)
-        strokeP(1.6f); c.drawPath(path, p)
-    }
-
-    override fun onDraw(c: Canvas) {
-        val w = width - paddingLeft - paddingRight
-        val h = height - paddingTop - paddingBottom
-        if (w <= 0 || h <= 0) return
-        c.save()
-        c.translate(paddingLeft.toFloat(), paddingTop.toFloat())
-        c.scale(w / 24f, h / 24f)
-        when (type) {
-            PLAY -> tri(c, 8f, 5f, 19f, 12f, 8f, 19f)
-            PAUSE -> {
-                fillP()
-                c.drawRoundRect(RectF(6.5f, 5f, 10.5f, 19f), 1.5f, 1.5f, p)
-                c.drawRoundRect(RectF(13.5f, 5f, 17.5f, 19f), 1.5f, 1.5f, p)
-            }
-            NEXT -> {
-                tri(c, 6f, 6f, 15f, 12f, 6f, 18f)
-                fillP(); c.drawRoundRect(RectF(16.5f, 6f, 18.5f, 18f), 1f, 1f, p)
-            }
-            PREV -> {
-                tri(c, 18f, 6f, 9f, 12f, 18f, 18f)
-                fillP(); c.drawRoundRect(RectF(5.5f, 6f, 7.5f, 18f), 1f, 1f, p)
-            }
-            REW -> {
-                tri(c, 12f, 6f, 4f, 12f, 12f, 18f)
-                tri(c, 20f, 6f, 12f, 12f, 20f, 18f)
-            }
-            FWD -> {
-                tri(c, 12f, 6f, 20f, 12f, 12f, 18f)
-                tri(c, 4f, 6f, 12f, 12f, 4f, 18f)
-            }
-            VIDEO -> {
-                strokeP(1.8f)
-                c.drawRoundRect(RectF(3f, 6f, 21f, 18f), 3f, 3f, p)
-                tri(c, 10f, 9.5f, 15f, 12f, 10f, 14.5f)
-            }
-            MUSIC -> {
-                fillP(); c.drawCircle(8f, 17f, 3.2f, p)
-                strokeP(2f); c.drawLine(11.2f, 17f, 11.2f, 5.5f, p)
-                fillP()
-                val f = Path()
-                f.moveTo(11.2f, 5.5f); f.lineTo(18f, 8f); f.lineTo(18f, 11.5f); f.lineTo(11.2f, 9f); f.close()
-                c.drawPath(f, p)
-            }
-            LIST -> {
-                strokeP(2f)
-                c.drawLine(4f, 7f, 13f, 7f, p)
-                c.drawLine(4f, 12f, 13f, 12f, p)
-                c.drawLine(4f, 17f, 10f, 17f, p)
-                tri(c, 15.5f, 11f, 21f, 15f, 15.5f, 19f)
-            }
-            FILE -> {
-                strokeP(1.8f)
-                val f = Path()
-                f.moveTo(3f, 7f); f.lineTo(9.5f, 7f); f.lineTo(11.5f, 9.5f)
-                f.lineTo(21f, 9.5f); f.lineTo(21f, 18.5f); f.lineTo(3f, 18.5f); f.close()
-                c.drawPath(f, p)
-            }
-            GEAR -> {
-                strokeP(2f)
-                for (i in 0 until 8) {
-                    c.save()
-                    c.rotate(45f * i, 12f, 12f)
-                    c.drawLine(12f, 2.8f, 12f, 5.8f, p)
-                    c.restore()
-                }
-                c.drawCircle(12f, 12f, 6f, p)
-                c.drawCircle(12f, 12f, 2.4f, p)
-            }
-        }
-        c.restore()
-    }
-}
-
-// ===================== Playlists =====================
-
-class PItem(val uri: String, val name: String, val audio: Boolean)
-class PList(val id: String, var name: String, val items: MutableList<PItem>)
-
-fun parseMediaId(uri: String): Long = try {
-    if (uri.startsWith("content://media/")) ContentUris.parseId(Uri.parse(uri)) else 0L
-} catch (_: Exception) {
-    0L
-}
-
-object Playlists {
-    private const val F = "vp_pl"
-    private const val POS = "vp_plpos"
-
-    fun load(ctx: Context): MutableList<PList> {
-        val s = ctx.getSharedPreferences(F, Context.MODE_PRIVATE).getString("data", null)
-            ?: return ArrayList()
-        val out = ArrayList<PList>()
-        try {
-            val arr = JSONArray(s)
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val items = ArrayList<PItem>()
-                val ia = o.getJSONArray("items")
-                for (j in 0 until ia.length()) {
-                    val x = ia.getJSONObject(j)
-                    items.add(PItem(x.getString("u"), x.optString("n", ""), x.optBoolean("a", false)))
-                }
-                out.add(PList(o.getString("id"), o.optString("name", ""), items))
-            }
-        } catch (_: Exception) {
-        }
-        return out
-    }
-
-    private fun save(ctx: Context, lists: List<PList>) {
-        val arr = JSONArray()
-        for (l in lists) {
-            val o = JSONObject()
-            o.put("id", l.id)
-            o.put("name", l.name)
-            val ia = JSONArray()
-            for (i in l.items) {
-                val x = JSONObject()
-                x.put("u", i.uri)
-                x.put("n", i.name)
-                x.put("a", i.audio)
-                ia.put(x)
-            }
-            o.put("items", ia)
-            arr.put(o)
-        }
-        ctx.getSharedPreferences(F, Context.MODE_PRIVATE).edit().putString("data", arr.toString()).apply()
-    }
-
-    fun create(ctx: Context, name: String): PList {
-        val lists = load(ctx)
-        val pl = PList(UUID.randomUUID().toString().take(8), name, ArrayList())
-        lists.add(pl)
-        save(ctx, lists)
-        return pl
-    }
-
-    fun addItems(ctx: Context, id: String, items: List<PItem>): Int {
-        val lists = load(ctx)
-        val pl = lists.firstOrNull { it.id == id } ?: return 0
-        var n = 0
-        for (i in items) {
-            if (pl.items.none { it.uri == i.uri }) {
-                pl.items.add(i)
-                n++
-            }
-        }
-        save(ctx, lists)
-        return n
-    }
-
-    fun rename(ctx: Context, id: String, name: String) {
-        val lists = load(ctx)
-        lists.firstOrNull { it.id == id }?.name = name
-        save(ctx, lists)
-    }
-
-    fun delete(ctx: Context, id: String) {
-        val lists = load(ctx)
-        lists.removeAll { it.id == id }
-        save(ctx, lists)
-        val vp = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
-        if (vp.getString("activePl", "") == id) vp.edit().putString("activePl", "").apply()
-        ctx.getSharedPreferences(POS, Context.MODE_PRIVATE).edit().remove("$id.idx").apply()
-    }
-
-    fun removeAt(ctx: Context, id: String, idx: Int) {
-        val lists = load(ctx)
-        val pl = lists.firstOrNull { it.id == id } ?: return
-        if (idx !in pl.items.indices) return
-        pl.items.removeAt(idx)
-        save(ctx, lists)
-        // Chalti hui queue ka index ab sahi nahi raha, is liye usay band kar do
-        val vp = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
-        if (vp.getString("activePl", "") == id) vp.edit().putString("activePl", "").apply()
-        val last = lastIdx(ctx, id)
-        if (idx < last) ctx.getSharedPreferences(POS, Context.MODE_PRIVATE).edit().putInt("$id.idx", last - 1).apply()
-    }
-
-    fun lastIdx(ctx: Context, id: String): Int =
-        ctx.getSharedPreferences(POS, Context.MODE_PRIVATE).getInt("$id.idx", 0)
-}
-
-// Jo playlist chal rahi hai, uska aakhri chala hua item yaad rakho
-fun savePlaylistIdx(ctx: Context, p: Player) {
-    val id = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE).getString("activePl", "") ?: ""
-    if (id.isEmpty() || p.mediaItemCount == 0) return
-    ctx.getSharedPreferences("vp_plpos", Context.MODE_PRIVATE).edit()
-        .putInt("$id.idx", p.currentMediaItemIndex).apply()
-}
-
 // ===================== Playback =====================
 
 fun makeItem(uri: String, title: String?): MediaItem {
@@ -564,7 +426,6 @@ fun savePlayback(ctx: Context, p: Player) {
         .putInt("idx", p.currentMediaItemIndex)
         .putLong("pos", p.currentPosition)
         .apply()
-    savePlaylistIdx(ctx, p)
 }
 
 fun restorePlayback(ctx: Context, p: Player): Boolean {
