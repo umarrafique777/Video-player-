@@ -1,10 +1,23 @@
 package com.example.vplayer
 
+import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -88,6 +101,130 @@ object Lang {
 
 fun tr(ctx: Context, key: String): String = Lang.get(ctx, key)
 
+// ===================== Dono screens ke liye shared UI =====================
+
+// Button ka andaaz yahan se badlein
+fun mkBtn(ctx: Context, label: String, action: () -> Unit): Button {
+    val d = ctx.resources.displayMetrics.density
+    fun dp(v: Int) = (v * d).toInt()
+    val b = Button(ctx)
+    b.text = label
+    b.setAllCaps(false)
+    b.textSize = 13f                       // lafz ka size
+    b.setTextColor(Color.WHITE)            // lafz ka rang
+    b.minWidth = 0
+    b.minimumWidth = 0
+    b.minHeight = 0
+    b.minimumHeight = 0
+    b.setPadding(dp(12), dp(8), dp(12), dp(8))
+    val bg = GradientDrawable()
+    bg.cornerRadius = dp(20).toFloat()     // kone kitne gol hon
+    bg.setColor(0xAA202020.toInt())        // button ka rang (AA = halka sa transparent)
+    bg.setStroke(dp(1), 0x55FFFFFF)        // kinara
+    b.background = bg
+    val lp = LinearLayout.LayoutParams(-2, -2)
+    lp.setMargins(dp(4), 0, dp(4), 0)
+    b.layoutParams = lp
+    b.setOnClickListener { action() }
+    return b
+}
+
+// Neeche wali 4 buttons ki patti (Gallery, Audio, Settings, File)
+fun buildBar(
+    act: Activity,
+    onVideo: () -> Unit,
+    onAudio: () -> Unit,
+    onSettings: () -> Unit,
+    onFile: () -> Unit
+): LinearLayout {
+    val bar = LinearLayout(act)
+    bar.orientation = LinearLayout.HORIZONTAL
+    bar.gravity = Gravity.CENTER
+    bar.addView(mkBtn(act, "🖼 " + tr(act, "gallery"), onVideo))
+    bar.addView(mkBtn(act, "🎵 " + tr(act, "audio"), onAudio))
+    bar.addView(mkBtn(act, "⚙", onSettings))
+    bar.addView(mkBtn(act, "📂 " + tr(act, "file"), onFile))
+    return bar
+}
+
+fun applyRotation(act: Activity) {
+    val rot = act.getSharedPreferences("vp", Context.MODE_PRIVATE).getInt("rot", 0)
+    act.requestedOrientation = when (rot) {
+        1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    }
+}
+
+// Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang") chalta hai.
+fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
+    val prefs = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
+    fun t(k: String) = tr(act, k)
+    fun rotName(i: Int) = t(arrayOf("rot_auto", "rot_portrait", "rot_landscape")[i])
+
+    fun choose(titleKey: String, names: Array<String>, cur: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(act)
+            .setTitle(t(titleKey))
+            .setSingleChoiceItems(names, cur) { d, which ->
+                d.dismiss()
+                onPick(which)
+            }
+            .show()
+    }
+
+    val rot = prefs.getInt("rot", 0)
+    val grid = prefs.getBoolean("grid", false)
+    val lang = prefs.getString("lang", "en")
+    val items = arrayOf(
+        t("rotation") + ": " + rotName(rot),
+        t("view") + ": " + t(if (grid) "grid" else "list"),
+        t("on_end") + ": " + t("end" + prefs.getInt("end", 0)),
+        t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
+        t("language") + ": " + (if (lang == "ur") "اردو" else "English")
+    )
+    AlertDialog.Builder(act)
+        .setTitle(t("settings"))
+        .setItems(items) { _, which ->
+            when (which) {
+                0 -> choose("rotation", Array(3) { rotName(it) }, rot) {
+                    prefs.edit().putInt("rot", it).apply()
+                    onChanged("rot")
+                }
+                1 -> choose("view", arrayOf(t("list"), t("grid")), if (grid) 1 else 0) {
+                    prefs.edit().putBoolean("grid", it == 1).apply()
+                    onChanged("grid")
+                }
+                2 -> choose("on_end", Array(3) { t("end$it") }, prefs.getInt("end", 0)) {
+                    prefs.edit().putInt("end", it).apply()
+                    onChanged("end")
+                }
+                3 -> choose("startup", Array(2) { t("start$it") }, prefs.getInt("startup", 0)) {
+                    prefs.edit().putInt("startup", it).apply()
+                    onChanged("startup")
+                }
+                4 -> choose("language", arrayOf("English", "اردو"), if (lang == "ur") 1 else 0) {
+                    prefs.edit().putString("lang", if (it == 1) "ur" else "en").apply()
+                    onChanged("lang")
+                }
+            }
+        }
+        .setNegativeButton(t("close"), null)
+        .show()
+}
+
+// Naye Android (13+) mein back dabane ka tareeqa alag hai. Ye usko sambhalta hai.
+// Purane Android ke liye har Activity ka onBackPressed alag se handler chalata hai.
+fun installBack(act: Activity, handler: () -> Unit) {
+    if (Build.VERSION.SDK_INT >= 33) {
+        act.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            OnBackInvokedCallback { handler() }
+        )
+    }
+}
+
+// ===================== Playback =====================
+
 fun makeItem(uri: String, title: String?): MediaItem {
     val md = MediaMetadata.Builder()
     if (!title.isNullOrEmpty()) md.setTitle(title)
@@ -142,6 +279,15 @@ fun restorePlayback(ctx: Context, p: Player): Boolean {
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var exo: ExoPlayer? = null
+    private val h = Handler(Looper.getMainLooper())
+
+    // Video chalte waqt har 5 second baad jagah save hoti hai
+    private val saver = object : Runnable {
+        override fun run() {
+            exo?.let { savePlayback(this@PlaybackService, it) }
+            h.postDelayed(this, 5000)
+        }
+    }
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "end") applyEnd()
@@ -168,10 +314,11 @@ class PlaybackService : MediaSessionService() {
             .build()
         exo = player
 
-        // Pause hone par ya video badalne par haal save hota hai
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying) savePlayback(this@PlaybackService, player)
+                h.removeCallbacks(saver)
+                if (isPlaying) h.postDelayed(saver, 5000)
+                else savePlayback(this@PlaybackService, player)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -200,6 +347,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        h.removeCallbacks(saver)
         getSharedPreferences("vp", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefListener)
         session?.run {
             savePlayback(this@PlaybackService, player)
