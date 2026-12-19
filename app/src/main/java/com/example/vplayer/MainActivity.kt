@@ -2,6 +2,7 @@ package com.example.vplayer
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -23,7 +24,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -35,21 +35,43 @@ class MainActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var hud: TextView
-    private lateinit var rotateBtn: Button
     private lateinit var audio: AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingUri: Uri? = null
+    private var pendingHolder = false
     private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
 
     private var rotMode = 0
-    private val rotNames = arrayOf("Auto", "Portrait", "Landscape")
+    private val rotNames = arrayOf("Auto rotate", "Portrait", "Landscape")
+
+    // ===== NAYA: video khatam hone par options =====
+    private val endNames = arrayOf(
+        "Agli video khud chale",
+        "Ruk jaye (pause)",
+        "Wahi video dobara chale"
+    )
+    // ===== NAYA khatam =====
 
     private var mode = 0
     private var seekMs = 0L
     private var volAcc = 0f
     private val hideHud = Runnable { hud.visibility = View.GONE }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun mkBtn(label: String, action: () -> Unit): Button {
+        val b = Button(this)
+        b.text = label
+        b.setAllCaps(false)
+        b.textSize = 13f
+        b.minWidth = 0
+        b.minimumWidth = 0
+        b.setPadding(dp(10), 0, dp(10), 0)
+        b.setOnClickListener { action() }
+        return b
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,33 +91,12 @@ class MainActivity : Activity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
-        val pick = Button(this).apply {
-            text = "Video chunen"
-            setOnClickListener { pickFile() }
-        }
-        rotateBtn = Button(this).apply {
-            setOnClickListener {
-                rotMode = (rotMode + 1) % 3
-                prefs.edit().putInt("rot", rotMode).apply()
-                applyRotation()
-            }
-        }
-
-        // ===== NAYA (1): Gallery button =====
-        val galleryBtn = Button(this).apply {
-            text = "Gallery"
-            setOnClickListener {
-                startActivityForResult(Intent(this@MainActivity, GalleryActivity::class.java), 101)
-            }
-        }
-        // ===== NAYA (1) khatam =====
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(galleryBtn)   // <-- NAYA: ye line add hui hai
-            addView(rotateBtn)
-            addView(pick)
-        }
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.addView(mkBtn("Gallery") { openGallery(false) })
+        bar.addView(mkBtn("Audio") { openGallery(true) })
+        bar.addView(mkBtn("⚙") { openSettings() })
+        bar.addView(mkBtn("File") { pickFile() })
         root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
         setContentView(root)
 
@@ -107,7 +108,85 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
-        if (intent?.action == Intent.ACTION_VIEW) pendingUri = intent.data
+        uriFromIntent(intent)?.let { tryPersist(it); pendingUri = it }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun uriFromIntent(i: Intent?): Uri? {
+        if (i == null) return null
+        return when (i.action) {
+            Intent.ACTION_VIEW -> i.data
+            Intent.ACTION_SEND -> i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            else -> null
+        }
+    }
+
+    private fun tryPersist(u: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) {}
+    }
+
+    private fun openGallery(audioMode: Boolean) {
+        startActivityForResult(
+            Intent(this, GalleryActivity::class.java).putExtra("audio", audioMode), 101
+        )
+    }
+
+    private fun openSettings() {
+        val grid = prefs.getBoolean("grid", false)
+        val end = prefs.getInt("end", 0)
+        val items = arrayOf(
+            "Rotation: " + rotNames[rotMode],
+            "Gallery view: " + (if (grid) "Grid" else "List"),
+            "Video khatam hone par: " + endNames[end]   // NAYA
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> chooseRotation()
+                    1 -> chooseView()
+                    2 -> chooseEnd()   // NAYA
+                }
+            }
+            .setNegativeButton("Band karein", null)
+            .show()
+    }
+
+    // ===== NAYA: video khatam hone par ka dialog =====
+    private fun chooseEnd() {
+        AlertDialog.Builder(this)
+            .setTitle("Video khatam hone par")
+            .setSingleChoiceItems(endNames, prefs.getInt("end", 0)) { d, which ->
+                prefs.edit().putInt("end", which).apply()
+                d.dismiss()
+            }
+            .show()
+    }
+    // ===== NAYA khatam =====
+
+    private fun chooseRotation() {
+        AlertDialog.Builder(this)
+            .setTitle("Rotation")
+            .setSingleChoiceItems(rotNames, rotMode) { d, which ->
+                rotMode = which
+                prefs.edit().putInt("rot", rotMode).apply()
+                applyRotation()
+                d.dismiss()
+            }
+            .show()
+    }
+
+    private fun chooseView() {
+        val cur = if (prefs.getBoolean("grid", false)) 1 else 0
+        AlertDialog.Builder(this)
+            .setTitle("Gallery view")
+            .setSingleChoiceItems(arrayOf("List", "Grid"), cur) { d, which ->
+                prefs.edit().putBoolean("grid", which == 1).apply()
+                d.dismiss()
+            }
+            .show()
     }
 
     private fun applyRotation() {
@@ -116,7 +195,6 @@ class MainActivity : Activity() {
             2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
-        rotateBtn.text = "Rotate: " + rotNames[rotMode]
     }
 
     private fun keepOn(on: Boolean) {
@@ -124,29 +202,13 @@ class MainActivity : Activity() {
         if (on) window.addFlags(f) else window.clearFlags(f)
     }
 
-    private fun saveState() {
-        controller?.let { c ->
-            val u = c.currentMediaItem?.localConfiguration?.uri
-            if (u != null) {
-                prefs.edit().putString("uri", u.toString())
-                    .putLong("pos", c.currentPosition).apply()
-            }
-        }
-    }
-
-    private fun restoreLast(c: MediaController) {
-        val s = prefs.getString("uri", null) ?: return
-        val pos = prefs.getLong("pos", 0L)
-        try {
-            c.setMediaItem(MediaItem.fromUri(Uri.parse(s)), pos)
-            c.prepare()
-            c.play()
-        } catch (_: Exception) {}
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == Intent.ACTION_VIEW && intent.data != null) play(intent.data!!)
+        setIntent(intent)
+        uriFromIntent(intent)?.let {
+            tryPersist(it)
+            if (controller != null) play(it) else pendingUri = it
+        }
     }
 
     override fun onStart() {
@@ -163,16 +225,18 @@ class MainActivity : Activity() {
             })
             keepOn(c.isPlaying)
             val p = pendingUri
-            if (p != null) {
+            if (pendingHolder) {
+                pendingHolder = false
+                playFromHolder()
+            } else if (p != null) {
                 play(p); pendingUri = null
             } else if (c.mediaItemCount == 0) {
-                restoreLast(c)
+                restorePlayback(this, c)
             }
         }, { r -> main.post(r) })
     }
 
     override fun onStop() {
-        saveState()
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controller = null
@@ -192,25 +256,34 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        // ===== NAYA (2): Gallery se chuni hui video =====
-        if (requestCode == 101 && resultCode == RESULT_OK && data?.data != null) {
-            val g = data.data!!
-            if (controller != null) play(g) else pendingUri = g
+        if (requestCode == 101 && resultCode == RESULT_OK) {
+            if (controller != null) playFromHolder() else pendingHolder = true
         }
-        // ===== NAYA (2) khatam =====
 
         if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
             val u = data.data!!
-            try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            tryPersist(u)
             if (controller != null) play(u) else pendingUri = u
         }
     }
 
     private fun play(uri: Uri) {
         controller?.run {
-            setMediaItem(MediaItem.fromUri(uri))
+            setMediaItem(makeItem(uri.toString(), null))
             prepare(); play()
         }
+    }
+
+    private fun playFromHolder() {
+        val c = controller ?: return
+        val u = PlaylistHolder.uris
+        if (u.isEmpty()) return
+        val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
+        c.setMediaItems(items, PlaylistHolder.index.coerceIn(0, items.size - 1), 0L)
+        c.prepare()
+        c.play()
+        PlaylistHolder.uris = emptyList()
+        PlaylistHolder.names = emptyList()
     }
 
     private fun show(msg: String) {
