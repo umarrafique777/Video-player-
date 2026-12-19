@@ -80,8 +80,19 @@ class MainActivity : Activity() {
                 applyRotation()
             }
         }
+
+        // ===== NAYA (1): Gallery button =====
+        val galleryBtn = Button(this).apply {
+            text = "Gallery"
+            setOnClickListener {
+                startActivityForResult(Intent(this@MainActivity, GalleryActivity::class.java), 101)
+            }
+        }
+        // ===== NAYA (1) khatam =====
+
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            addView(galleryBtn)   // <-- NAYA: ye line add hui hai
             addView(rotateBtn)
             addView(pick)
         }
@@ -180,6 +191,14 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        // ===== NAYA (2): Gallery se chuni hui video =====
+        if (requestCode == 101 && resultCode == RESULT_OK && data?.data != null) {
+            val g = data.data!!
+            if (controller != null) play(g) else pendingUri = g
+        }
+        // ===== NAYA (2) khatam =====
+
         if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
             val u = data.data!!
             try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
