@@ -3,14 +3,17 @@ package com.example.vplayer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -22,6 +25,7 @@ import android.provider.OpenableColumns
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
+import android.util.Rational
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
@@ -70,8 +74,12 @@ class MainActivity : Activity() {
     // Gallery kis qism ki khule: "v" video, "a" audio, "p" playlist
     private fun lastKind(): String = prefs.getString("lastKind", "v") ?: "v"
 
+    // Back dabane par kya ho: 0 band, 1 popup (PiP), 2 background mein chalti rahe
+    private fun backMode(): Int = prefs.getInt("backmode", 2)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        migrateDefaults(this)
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -141,6 +149,8 @@ class MainActivity : Activity() {
                 tryPersist(ext)
                 pendingUri = ext
                 external = true
+            } else if (intent.getBooleanExtra("fromNotif", false)) {
+                // Notification se aaye: sirf chalta hua player dikhao, gallery na kholo
             } else if (prefs.getInt("startup", 0) == 1 || prefs.getBoolean("resumePl", false)) {
                 // Setting "Resume last video" ho, ya pichli dafa playlist chal rahi thi
                 // to wahin se dobara shuru karo
@@ -149,6 +159,14 @@ class MainActivity : Activity() {
                 openGallery(lastKind(), true)
             }
         }
+    }
+
+    // Gallery se wapis aane par brightness / rotation settings dobara lagao.
+    // Auto mode mein ye phone ki apni brightness wapis la deta hai.
+    override fun onResume() {
+        super.onResume()
+        applyBrightness(this)
+        applyRotation(this)
     }
 
     // ===================== Player ke buttons ka size aur jagah =====================
@@ -169,6 +187,14 @@ class MainActivity : Activity() {
 
     private fun styleControls() {
         try {
+            // 0) Kali parat hatao: buttons aate hi poori screen par jo aadhi kali parat aati thi
+            //    (ye brightness kam hone jaisa lagta tha). Ab sirf neeche ki patti par halka saya hai.
+            findV("exo_controls_background")?.setBackgroundColor(Color.TRANSPARENT)
+            findV("exo_bottom_bar")?.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00000000, 0x88000000.toInt())
+            )
+
             // 1) Neeche ki patti (waqt + settings gear): bilkul neeche (jitna bada number, utna neeche)
             setBottomMargin(findV("exo_bottom_bar"), -dp(12))
 
@@ -426,6 +452,10 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        // Agar popup (PiP) ko user ne X dabakar band kiya to video bhi ruk jaye
+        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) {
+            controller?.pause()
+        }
         // Agar 2x speed chal rahi thi to normal kar do
         if (fast) {
             controller?.setPlaybackSpeed(1f)
@@ -439,9 +469,52 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    // Player se back: video ruk jaye aur home screen (gallery / playlist) khule
+    // ===================== Back dabana: band / popup / background =====================
+
+    private fun hasVideoPicture(): Boolean {
+        val vs = controller?.videoSize
+        return vs != null && vs.width > 0 && vs.height > 0
+    }
+
+    // Popup (Picture-in-Picture) mein jao. Kamyab ho to true.
+    // Sirf tab jab video chal rahi ho aur uski tasveer ho (audio ke liye popup bekar hai).
+    private fun enterPip(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val c = controller ?: return false
+        if (!c.isPlaying || !hasVideoPicture()) return false
+        return try {
+            val vs = c.videoSize
+            val ratio = (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.38f)
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+                .build()
+            enterPictureInPictureMode(params)
+        } catch (_: Exception) {
+            false   // Manifest mein supportsPictureInPicture na ho to yahan aayega
+        }
+    }
+
+    // Home dabane par bhi (agar setting "popup" hai) video popup mein chali jaye
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (backMode() == 1) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // Popup mein player ke buttons nahi dikhane
+        playerView.useController = !isInPictureInPictureMode
+        if (isInPictureInPictureMode) hud.visibility = View.GONE
+    }
+
+    // Player se back:
+    //  0 = video ruk jaye aur gallery khule
+    //  1 = popup mein chale (na ho sake to background jaisa)
+    //  2 = background mein chalti rahe aur gallery khule (doosri file chun sakte hain)
     private fun handleBack() {
-        controller?.pause()
+        val m = backMode()
+        if (m == 1 && enterPip()) return
+        if (m == 0) controller?.pause()
         if (external) {
             finish()
             return
@@ -663,9 +736,11 @@ class MainActivity : Activity() {
                         val nv = (cur + dy / h * 1.2f).coerceIn(0.01f, 1f)
                         lp.screenBrightness = nv
                         window.attributes = lp
-                        // Swipe karne par Manual mode ban jata hai. Wapis Auto Settings se hoga.
-                        prefs.edit().putInt("bright", 1).putFloat("bval", nv).apply()
-                        show(t("brightness") + ": ${(lp.screenBrightness * 100).toInt()}%")
+                        // Auto mode mein swipe sirf abhi ke liye hai (setting Auto hi rehti hai,
+                        // dobara khulne par phone ki brightness wapis aa jati hai).
+                        // Manual mode mein ye jagah yaad rakhi jati hai.
+                        if (prefs.getInt("bright", 0) == 1) prefs.edit().putFloat("bval", nv).apply()
+                        show(t("brightness") + ": ${(nv * 100).toInt()}%")
                     }
                     2 -> {
                         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
