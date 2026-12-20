@@ -66,6 +66,11 @@ object Lang {
         "bright_mode" to "Brightness mode",
         "bright_auto" to "Auto (system)",
         "bright_manual" to "Manual (swipe)",
+        // ---- back button ----
+        "back_action" to "When pressing Back in player",
+        "back0" to "Stop playback",
+        "back1" to "Popup window (PiP)",
+        "back2" to "Keep playing in background",
         // ---- playlist ----
         "playlists_title" to "Playlists",
         "new_pl" to "New playlist",
@@ -120,6 +125,11 @@ object Lang {
         "bright_mode" to "روشنی کا انداز",
         "bright_auto" to "خودکار (سسٹم)",
         "bright_manual" to "دستی (سوائپ)",
+        // ---- back button ----
+        "back_action" to "پلیئر میں بیک دبانے پر",
+        "back0" to "پلے بیک بند ہو جائے",
+        "back1" to "پاپ اپ ونڈو میں چلے",
+        "back2" to "بیک گراؤنڈ میں چلتی رہے",
         // ---- playlist ----
         "playlists_title" to "پلے لسٹس",
         "new_pl" to "نئی پلے لسٹ",
@@ -148,6 +158,18 @@ object Lang {
 }
 
 fun tr(ctx: Context, key: String): String = Lang.get(ctx, key)
+
+// Naye default (ek hi dafa lagte hain): brightness = Auto, gallery = List.
+// Purani install mein jo pehle se Manual / Grid save tha wo bhi ek dafa wapis default par aa jata hai.
+fun migrateDefaults(ctx: Context) {
+    val sp = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
+    if (sp.getBoolean("defaults_v3", false)) return
+    sp.edit()
+        .putInt("bright", 0)
+        .putBoolean("grid", false)
+        .putBoolean("defaults_v3", true)
+        .apply()
+}
 
 // ===================== Playlists ka data =====================
 
@@ -315,8 +337,8 @@ fun sysBrightness(ctx: Context): Float = try {
     0.5f
 }
 
-// Auto mode: phone ki apni (adaptive/auto) brightness chalti hai.
-// Manual mode: swipe se set ki hui brightness lagti hai.
+// Auto mode (default): phone ki apni (adaptive/auto) brightness chalti hai.
+// Manual mode: Settings mein chuni hui / swipe se set ki hui brightness lagti hai.
 fun applyBrightness(act: Activity) {
     val sp = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
     val lp = act.window.attributes
@@ -326,7 +348,7 @@ fun applyBrightness(act: Activity) {
     act.window.attributes = lp
 }
 
-// Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang"/"bright") chalta hai.
+// Settings ka dialog. Kuch badle to onChanged("rot"/"grid"/"end"/"startup"/"lang"/"bright"/"back") chalta hai.
 fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val prefs = act.getSharedPreferences("vp", Context.MODE_PRIVATE)
     fun t(k: String) = tr(act, k)
@@ -346,13 +368,15 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val grid = prefs.getBoolean("grid", false)
     val lang = prefs.getString("lang", "en")
     val bm = prefs.getInt("bright", 0)
+    val backMode = prefs.getInt("backmode", 2)
     val items = arrayOf(
         t("rotation") + ": " + rotName(rot),
         t("view") + ": " + t(if (grid) "grid" else "list"),
         t("on_end") + ": " + t("end" + prefs.getInt("end", 0)),
         t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
         t("language") + ": " + (if (lang == "ur") "اردو" else "English"),
-        t("bright_mode") + ": " + t(if (bm == 1) "bright_manual" else "bright_auto")
+        t("bright_mode") + ": " + t(if (bm == 1) "bright_manual" else "bright_auto"),
+        t("back_action") + ": " + t("back$backMode")
     )
     AlertDialog.Builder(act)
         .setTitle(t("settings"))
@@ -383,6 +407,10 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
                     if (it == 1) e.putFloat("bval", sysBrightness(act))
                     e.apply()
                     onChanged("bright")
+                }
+                6 -> choose("back_action", Array(3) { t("back$it") }, backMode) {
+                    prefs.edit().putInt("backmode", it).apply()
+                    onChanged("back")
                 }
             }
         }
@@ -558,8 +586,9 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
+        // "fromNotif": notification dabane par seedha player khule, gallery dobara na khule
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java).putExtra("fromNotif", true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         session = MediaSession.Builder(this, player).setSessionActivity(open).build()
