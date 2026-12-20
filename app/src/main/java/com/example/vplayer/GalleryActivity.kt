@@ -197,6 +197,8 @@ class GalleryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Naye default (brightness Auto, gallery List) ek dafa lagao
+        migrateDefaults(this)
         // Screen ghumane (rotate) par wahi screen wapis aaye, is liye "gkind" yaad rakhte hain
         val kind = if (savedInstanceState != null) (prefs.getString("gkind", "v") ?: "v")
         else (intent.getStringExtra("kind") ?: "v")
@@ -204,7 +206,7 @@ class GalleryActivity : Activity() {
         plMode = kind == "p"
         prefs.edit().putString("gkind", kind).apply()
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
-        grid = prefs.getBoolean("grid", false)
+        grid = prefs.getBoolean("grid", false)   // default: List
 
         applyRotation(this)
         applyBrightness(this)
@@ -227,6 +229,13 @@ class GalleryActivity : Activity() {
         }
         header.text = titleNow()
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Player par wapis jao (jo chal raha hai wo background mein chalta rehta hai)
+        if (exitOnRoot) {
+            top.addView(mkBtn(this, "🎬") {
+                setResult(RESULT_CANCELED)
+                finish()
+            })
+        }
         top.addView(mkBtn(this, "⚙") {
             showSettingsDialog(this) { k ->
                 when (k) {
