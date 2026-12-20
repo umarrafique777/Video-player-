@@ -151,6 +151,9 @@ class MainActivity : Activity() {
                 external = true
             } else if (intent.getBooleanExtra("fromNotif", false)) {
                 // Notification se aaye: sirf chalta hua player dikhao, gallery na kholo
+            } else if (intent.getBooleanExtra("fromHolder", false)) {
+                // Alag gallery (popup ke dauran) se chuni hui file chalao
+                pendingHolder = true
             } else if (prefs.getInt("startup", 0) == 1 || prefs.getBoolean("resumePl", false)) {
                 // Setting "Resume last video" ho, ya pichli dafa playlist chal rahi thi
                 // to wahin se dobara shuru karo
@@ -159,6 +162,11 @@ class MainActivity : Activity() {
                 openGallery(lastKind(), true)
             }
         }
+    }
+
+    override fun onDestroy() {
+        PipState.active = false
+        super.onDestroy()
     }
 
     // Gallery se wapis aane par brightness / rotation settings dobara lagao.
@@ -397,10 +405,18 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        uriFromIntent(intent)?.let {
-            tryPersist(it)
+        // Popup ke dauran alag gallery se nayi file chuni gayi
+        if (intent.getBooleanExtra("fromHolder", false)) {
+            external = false
+            if (controller != null) playFromHolder() else pendingHolder = true
+            return
+        }
+        val u = uriFromIntent(intent)
+        if (u != null) {
+            tryPersist(u)
             external = true
-            if (controller != null) playExternal(it) else pendingUri = it
+            if (controller != null) playExternal(u) else pendingUri = u
+            return
         }
     }
 
@@ -456,6 +472,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) {
             controller?.pause()
         }
+        PipState.active = false
         // Agar 2x speed chal rahi thi to normal kar do
         if (fast) {
             controller?.setPlaybackSpeed(1f)
@@ -488,7 +505,9 @@ class MainActivity : Activity() {
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
                 .build()
-            enterPictureInPictureMode(params)
+            val ok = enterPictureInPictureMode(params)
+            if (ok) PipState.active = true
+            ok
         } catch (_: Exception) {
             false   // Manifest mein supportsPictureInPicture na ho to yahan aayega
         }
@@ -502,6 +521,7 @@ class MainActivity : Activity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        PipState.active = isInPictureInPictureMode
         // Popup mein player ke buttons nahi dikhane
         playerView.useController = !isInPictureInPictureMode
         if (isInPictureInPictureMode) hud.visibility = View.GONE
