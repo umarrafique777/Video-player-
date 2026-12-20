@@ -3,6 +3,7 @@ package com.example.vplayer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,6 +32,9 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.Executors
 
 object PlaylistHolder {
@@ -65,6 +69,8 @@ class GalleryActivity : Activity() {
     private val picked = LinkedHashMap<String, PEntry>()
     private var grid = false
     private var exitOnRoot = false
+    private var svcFuture: ListenableFuture<MediaController>? = null
+    private var standalone = false           // true = popup ke dauran alag task mein khuli gallery
     private var loaded = false
     private lateinit var header: TextView
     private lateinit var actions: LinearLayout
@@ -206,6 +212,7 @@ class GalleryActivity : Activity() {
         plMode = kind == "p"
         prefs.edit().putString("gkind", kind).apply()
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
+        standalone = intent.getBooleanExtra("standalone", false)
         grid = prefs.getBoolean("grid", false)   // default: List
 
         applyRotation(this)
@@ -230,9 +237,16 @@ class GalleryActivity : Activity() {
         header.text = titleNow()
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // Player par wapis jao (jo chal raha hai wo background mein chalta rehta hai)
-        if (exitOnRoot) {
+        if (exitOnRoot || standalone) {
             top.addView(mkBtn(this, "🎬") {
-                setResult(RESULT_CANCELED)
+                if (standalone) {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    )
+                } else {
+                    setResult(RESULT_CANCELED)
+                }
                 finish()
             })
         }
@@ -364,6 +378,42 @@ class GalleryActivity : Activity() {
         if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
     }
 
+    // Chuni hui file player ko do. Normal gallery result wapis karti hai.
+    // Alag (popup wali) gallery gallery band nahi karti: file seedha chalti hui service ko deti hai,
+    // aur popup mein nayi video chalne lagti hai.
+    private fun deliver() {
+        if (standalone) {
+            playViaService()
+            return
+        }
+        setResult(RESULT_OK, Intent())
+        finish()
+    }
+
+    private fun playViaService() {
+        val u = PlaylistHolder.uris
+        if (u.isEmpty()) return
+        val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
+        val idx = PlaylistHolder.index.coerceIn(0, items.size - 1)
+        val start = getVideoPos(this, u[idx])
+        val title = PlaylistHolder.names.getOrNull(idx) ?: ""
+        PlaylistHolder.uris = emptyList()
+        PlaylistHolder.names = emptyList()
+        val f = svcFuture ?: MediaController.Builder(
+            this, SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        ).buildAsync().also { svcFuture = it }
+        f.addListener({
+            try {
+                val c = f.get()
+                c.setMediaItems(items, idx, start)
+                c.prepare()
+                c.play()
+                toast("▶ $title")
+            } catch (_: Exception) {
+            }
+        }, { r -> ui.post(r) })
+    }
+
     private fun pickFile() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -386,8 +436,7 @@ class GalleryActivity : Activity() {
             PlaylistHolder.names = emptyList()
             PlaylistHolder.index = 0
             prefs.edit().putBoolean("resumePl", false).apply()
-            setResult(RESULT_OK, Intent())
-            finish()
+            deliver()
         }
     }
 
@@ -653,8 +702,7 @@ class GalleryActivity : Activity() {
             .putString("lastPl", name)
             .putBoolean("resumePl", true)
             .apply()
-        setResult(RESULT_OK, Intent())
-        finish()
+        deliver()
     }
 
     // ===================== Playlist mein files add karna =====================
@@ -745,8 +793,7 @@ class GalleryActivity : Activity() {
             .putString("lastKind", if (isAudio) "a" else "v")
             .putBoolean("resumePl", false)
             .apply()
-        setResult(RESULT_OK, Intent())
-        finish()
+        deliver()
     }
 
     // Der tak dabane par: playlist ya uski file par options
@@ -814,6 +861,8 @@ class GalleryActivity : Activity() {
     }
 
     override fun onDestroy() {
+        svcFuture?.let { MediaController.releaseFuture(it) }
+        svcFuture = null
         pool.shutdownNow()
         super.onDestroy()
     }
