@@ -3,23 +3,30 @@ package com.example.vplayer
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContentUris
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.SpannableString
@@ -165,6 +172,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        unregPipRecv()
         PipState.active = false
         super.onDestroy()
     }
@@ -469,10 +477,18 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         // Agar popup (PiP) ko user ne X dabakar band kiya to video bhi ruk jaye
-        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) {
-            controller?.pause()
+        val inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
+        if (inPip) {
+            // Screen on hai aur popup ka X dabaya gaya = video band.
+            // Screen (power button se) band hui ho to popup wali video chalti rehni chahiye.
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (pm.isInteractive && !minimized) {
+                controller?.pause()
+                PipState.active = false
+            }
+        } else {
+            PipState.active = false
         }
-        PipState.active = false
         // Agar 2x speed chal rahi thi to normal kar do
         if (fast) {
             controller?.setPlaybackSpeed(1f)
@@ -493,6 +509,58 @@ class MainActivity : Activity() {
         return vs != null && vs.width > 0 && vs.height > 0
     }
 
+    private val actMin = "com.example.vplayer.PIP_MINIMIZE"
+    private var minimized = false
+    private var pipRecv: BroadcastReceiver? = null
+
+    // Popup ke X ke saath ek "minimize" button: popup band ho jata hai, awaaz background mein chalti rehti hai
+    private fun pipActions(): List<RemoteAction> {
+        if (Build.VERSION.SDK_INT < 26) return emptyList()
+        val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val cv = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = 8f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        cv.drawLine(28f, 34f, 48f, 54f, p)   // neeche ki taraf nishan
+        cv.drawLine(48f, 54f, 68f, 34f, p)
+        cv.drawLine(28f, 72f, 68f, 72f, p)   // neeche patti
+        val pi = PendingIntent.getBroadcast(
+            this, 7, Intent(actMin).setPackage(packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val title = if (isUr()) "بیک گراؤنڈ" else "Background"
+        return listOf(RemoteAction(Icon.createWithBitmap(bmp), title, title, pi))
+    }
+
+    private fun regPipRecv() {
+        if (pipRecv != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, i: Intent?) {
+                minimized = true
+                PipState.active = false
+                finishAndRemoveTask()   // popup band, video background mein chalti rahe
+            }
+        }
+        pipRecv = r
+        val f = IntentFilter(actMin)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(r, f)
+    }
+
+    private fun unregPipRecv() {
+        pipRecv?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (_: Exception) {
+            }
+        }
+        pipRecv = null
+    }
+
     // Popup (Picture-in-Picture) mein jao. Kamyab ho to true.
     // Sirf tab jab video chal rahi ho aur uski tasveer ho (audio ke liye popup bekar hai).
     private fun enterPip(): Boolean {
@@ -504,6 +572,7 @@ class MainActivity : Activity() {
             val ratio = (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.38f)
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+                .setActions(pipActions())
                 .build()
             val ok = enterPictureInPictureMode(params)
             if (ok) PipState.active = true
@@ -522,6 +591,7 @@ class MainActivity : Activity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         PipState.active = isInPictureInPictureMode
+        if (isInPictureInPictureMode) regPipRecv() else unregPipRecv()
         // Popup mein player ke buttons nahi dikhane
         playerView.useController = !isInPictureInPictureMode
         if (isInPictureInPictureMode) hud.visibility = View.GONE
