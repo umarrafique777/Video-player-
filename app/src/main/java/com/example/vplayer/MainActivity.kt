@@ -40,8 +40,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
@@ -67,6 +69,12 @@ class MainActivity : Activity() {
     private var notifAsked = false
     private val main = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("vp", MODE_PRIVATE) }
+
+    // ---- Reel (TikTok) mode ----
+    private lateinit var reelCol: LinearLayout
+    private lateinit var favBtn: TextView
+    private var swipeY = 0f
+    private val favName = "⭐ Favorites"
 
     private var mode = 0
     private var seekMs = 0L
@@ -106,6 +114,20 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
+        // Reel mode ke buttons (right side): playlist mein add, favorite, share
+        reelCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+        }
+        favBtn = reelBtn("🤍") { toggleFav() }
+        reelCol.addView(reelBtn("➕") { showAddToPlaylist() })
+        reelCol.addView(favBtn)
+        reelCol.addView(reelBtn("📤") { shareCur() })
+        val rlp = FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM)
+        rlp.setMargins(0, 0, dp(10), dp(170))   // neeche se oonchai yahan se badlein
+        root.addView(reelCol, rlp)
 
         // Screen fit ka icon (VLC jaisa). Ek dafa dabayein = agla tareeqa.
         // Der tak dabayein = poori list.
@@ -183,6 +205,134 @@ class MainActivity : Activity() {
         super.onResume()
         applyBrightness(this)
         applyRotation(this)
+        applyReel()
+    }
+
+    // ===================== Reel (TikTok) mode =====================
+
+    private fun reel(): Boolean = prefs.getBoolean("reel", false)
+
+    private fun reelBtn(label: String, action: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 22f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x66000000)
+        }
+        setOnClickListener { action() }
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(10) }
+    }
+
+    // Reel mode ho to: next/previous/-5/+15 buttons chhupao aur right side ke buttons dikhao
+    private fun applyReel() {
+        val r = reel()
+        playerView.setShowNextButton(!r)
+        playerView.setShowPreviousButton(!r)
+        playerView.setShowRewindButton(!r)
+        playerView.setShowFastForwardButton(!r)
+        val pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
+        reelCol.visibility = if (r && !pip) View.VISIBLE else View.GONE
+        if (r) refreshFav()
+    }
+
+    // Maujooda chalti file (playlist/favorite mein daalne ke liye)
+    private fun curEntry(): PEntry? {
+        val mi = controller?.currentMediaItem ?: return null
+        val u = mi.localConfiguration?.uri?.toString() ?: return null
+        val title = (mi.mediaMetadata.title ?: "").toString().ifEmpty {
+            Uri.parse(u).lastPathSegment?.substringAfterLast('/') ?: "file"
+        }
+        return PEntry(u, title, u.contains("/audio/") || u.contains("audio%3A"))
+    }
+
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
+
+    private fun refreshFav() {
+        val e = curEntry()
+        val isFav = e != null && Playlists.get(this, favName).any { it.uri == e.uri }
+        favBtn.text = if (isFav) "❤️" else "🤍"
+    }
+
+    private fun toggleFav() {
+        val e = curEntry() ?: return
+        if (!Playlists.names(this).contains(favName)) Playlists.create(this, favName)
+        val i = Playlists.get(this, favName).indexOfFirst { it.uri == e.uri }
+        if (i >= 0) {
+            Playlists.removeAt(this, favName, i)
+            toast(t("fav_removed"))
+        } else {
+            Playlists.add(this, favName, listOf(e))
+            toast(t("fav_added"))
+        }
+        refreshFav()
+    }
+
+    private fun addToPlaylist(name: String, e: PEntry) {
+        val n = Playlists.add(this, name, listOf(e))
+        toast((if (n > 0) t("pl_added") else t("pl_has")) + " " + name)
+    }
+
+    private fun showAddToPlaylist() {
+        val e = curEntry() ?: return
+        val names = Playlists.names(this)
+        val items = names.toTypedArray() + ("➕ " + t("new_pl"))
+        AlertDialog.Builder(this)
+            .setTitle(t("add_to_pl"))
+            .setItems(items) { _, w ->
+                if (w < names.size) addToPlaylist(names[w], e) else askNewPlaylistAndAdd(e)
+            }
+            .show()
+    }
+
+    private fun askNewPlaylistAndAdd(e: PEntry) {
+        val et = EditText(this)
+        et.setSingleLine(true)
+        val box = LinearLayout(this)
+        box.setPadding(dp(20), dp(8), dp(20), 0)
+        box.addView(et, LinearLayout.LayoutParams(-1, -2))
+        AlertDialog.Builder(this)
+            .setTitle(t("new_pl"))
+            .setView(box)
+            .setPositiveButton(t("ok")) { _, _ ->
+                val n = et.text.toString().trim()
+                if (n.isEmpty()) return@setPositiveButton
+                if (!Playlists.names(this).contains(n) && !Playlists.create(this, n)) {
+                    toast(t("exists"))
+                    return@setPositiveButton
+                }
+                addToPlaylist(n, e)
+            }
+            .setNegativeButton(t("cancel"), null)
+            .show()
+    }
+
+    private fun shareCur() {
+        val e = curEntry() ?: return
+        try {
+            val i = Intent(Intent.ACTION_SEND).apply {
+                type = if (e.aud) "audio/*" else "video/*"
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(e.uri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(i, t("share")))
+        } catch (_: Exception) {
+        }
+    }
+
+    // Oopar swipe = agli file (aakhir mein ho to shuru se), neeche swipe = pichli file
+    private fun reelStep(next: Boolean) {
+        val c = controller ?: return
+        if (next) {
+            if (c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekTo(0, 0L)
+            c.play()
+        } else {
+            if (c.hasPreviousMediaItem()) {
+                c.seekToPreviousMediaItem()
+                c.play()
+            } else show(t("no_prev"))
+        }
     }
 
     // ===================== Player ke buttons ka size aur jagah =====================
@@ -449,6 +599,10 @@ class MainActivity : Activity() {
                     keepOn(isPlaying)
                 }
 
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    if (reel()) refreshFav()
+                }
+
                 // Naya video / video ka size badle to 16:9, 4:3, Centre dobara lagao
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     applyForced()
@@ -609,6 +763,7 @@ class MainActivity : Activity() {
         if (isInPictureInPictureMode) regPipRecv() else unregPipRecv()
         // Popup mein player ke buttons nahi dikhane
         playerView.useController = !isInPictureInPictureMode
+        reelCol.visibility = if (reel() && !isInPictureInPictureMode) View.VISIBLE else View.GONE
         if (isInPictureInPictureMode) hud.visibility = View.GONE
     }
 
@@ -798,7 +953,7 @@ class MainActivity : Activity() {
 
     private fun setupGestures() {
         val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; return true }
+            override fun onDown(e: MotionEvent): Boolean { mode = 0; seekMs = 0; volAcc = 0f; swipeY = 0f; return true }
 
             // Ek dafa dabana: player ke buttons nazar aayen / chhup jayen
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -835,7 +990,9 @@ class MainActivity : Activity() {
                 if (fast) return true
                 val w = playerView.width.toFloat(); val h = playerView.height.toFloat()
                 if (mode == 0) {
-                    mode = if (abs(dx) > abs(dy)) 3 else if (e1.x < w / 2) 1 else 2
+                    mode = if (abs(dx) > abs(dy)) 3
+                    else if (reel()) 4              // Reel mode: oopar/neeche swipe = agli/pichli video
+                    else if (e1.x < w / 2) 1 else 2
                 }
                 when (mode) {
                     1 -> {
@@ -862,6 +1019,7 @@ class MainActivity : Activity() {
                         }
                         show(t("volume") + ": ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/$max")
                     }
+                    4 -> swipeY += dy
                     3 -> {
                         seekMs += (-dx * 60).toLong()
                         val sign = if (seekMs >= 0) "+" else "-"
@@ -885,6 +1043,10 @@ class MainActivity : Activity() {
                         val dur = if (c.duration > 0) c.duration else Long.MAX_VALUE
                         c.seekTo((c.currentPosition + seekMs).coerceIn(0, dur))
                     }
+                }
+                if (mode == 4) {
+                    val th = playerView.height * 0.12f
+                    if (swipeY > th) reelStep(true) else if (swipeY < -th) reelStep(false)
                 }
                 mode = 0; seekMs = 0
             }
