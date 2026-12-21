@@ -31,6 +31,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.format.Formatter
 import android.text.style.RelativeSizeSpan
 import android.util.Rational
 import android.view.GestureDetector
@@ -75,6 +76,8 @@ class MainActivity : Activity() {
     // ---- Reel (TikTok) mode ----
     private lateinit var reelCol: LinearLayout
     private lateinit var favBtn: TextView
+    private lateinit var topIcons: LinearLayout     // oopar daayen: dil aur info
+    private lateinit var topFav: TextView
     private var swipeY = 0f
     private var reelBusy = false      // slide animation chal rahi hai
     private val favName = "⭐ Favorites"
@@ -132,6 +135,18 @@ class MainActivity : Activity() {
         rlp.setMargins(0, 0, dp(10), dp(170))   // neeche se oonchai yahan se badlein
         root.addView(reelCol, rlp)
 
+        // Oopar daayen kone mein: dil (favorite) aur info. Player ke buttons ke saath aate/jate hain.
+        topIcons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        topFav = topIconBtn("🤍") { toggleFav() }
+        topIcons.addView(topFav)
+        topIcons.addView(topIconBtn("ℹ️") { showInfo() })
+        val tlp = FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP)
+        tlp.setMargins(0, dp(6), dp(6), 0)
+        root.addView(topIcons, tlp)
+
         // Screen fit ka icon (VLC jaisa). Ek dafa dabayein = agla tareeqa.
         // Der tak dabayein = poori list.
         // Ye icon player ke apne neeche wale buttons (settings gear ke baayen) ke andar lagta hai,
@@ -159,12 +174,11 @@ class MainActivity : Activity() {
             root.addView(icon, alp)
         }
         applyResize()
-        if (!inside) {
-            aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
-            playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
-                aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
-            })
-        }
+        if (!inside) aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            if (!inside) aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
+            topIcons.visibility = if (v == View.VISIBLE && !isPipNow()) View.VISIBLE else View.GONE
+        })
 
         // Note: Gallery/Audio/Playlist/File buttons yahan (video ke upar) nahi hain.
         // Wo sirf home screen (GalleryActivity) par hain. Player se back dabane par home screen khulti hai.
@@ -237,7 +251,65 @@ class MainActivity : Activity() {
         playerView.setShowFastForwardButton(!r)
         val pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
         reelCol.visibility = if (r && !pip) View.VISIBLE else View.GONE
-        if (r) refreshFav()
+        topFav.visibility = if (r) View.GONE else View.VISIBLE   // reel mode mein dil side ke buttons mein hai
+        refreshFav()
+    }
+
+    private fun isPipNow() = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
+
+    private fun topIconBtn(label: String, action: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 22f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        setShadowLayer(6f, 0f, 0f, Color.BLACK)
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        setOnClickListener { action() }
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+        else String.format("%d:%02d", s / 60, s % 60)
+    }
+
+    // Info: file ka naam, size, dauraniya, resolution, folder
+    private fun showInfo() {
+        val c = controller ?: return
+        val mi = c.currentMediaItem ?: return
+        val uri = mi.localConfiguration?.uri ?: return
+        var name = (mi.mediaMetadata.title ?: "").toString()
+        var size = -1L
+        var folder: String? = null
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { q ->
+                if (q.moveToFirst()) {
+                    q.getString(0)?.let { name = it }
+                    size = q.getLong(1)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use { q ->
+                    if (q.moveToFirst()) folder = q.getString(0)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val sb = StringBuilder()
+        sb.append(t("i_name")).append(": ").append(name.ifEmpty { "-" }).append("\n\n")
+        if (size >= 0) sb.append(t("i_size")).append(": ").append(Formatter.formatFileSize(this, size)).append("\n\n")
+        if (c.duration > 0) sb.append(t("i_dur")).append(": ").append(fmtTime(c.duration)).append("\n\n")
+        val vs = c.videoSize
+        if (vs.width > 0 && vs.height > 0) sb.append(t("i_res")).append(": ").append("${vs.width} × ${vs.height}").append("\n\n")
+        folder?.let { sb.append(t("i_folder")).append(": ").append(it).append("\n") }
+        AlertDialog.Builder(this)
+            .setTitle(t("info"))
+            .setMessage(sb.toString().trim())
+            .setPositiveButton(t("ok"), null)
+            .show()
     }
 
     // Maujooda chalti file (playlist/favorite mein daalne ke liye)
@@ -255,7 +327,9 @@ class MainActivity : Activity() {
     private fun refreshFav() {
         val e = curEntry()
         val isFav = e != null && Playlists.get(this, favName).any { it.uri == e.uri }
-        favBtn.text = if (isFav) "❤️" else "🤍"
+        val ic = if (isFav) "❤️" else "🤍"
+        favBtn.text = ic
+        topFav.text = ic
     }
 
     private fun toggleFav() {
@@ -632,7 +706,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                    if (reel()) refreshFav()
+                    refreshFav()
                 }
 
                 // Naya video / video ka size badle to 16:9, 4:3, Centre dobara lagao
@@ -721,9 +795,8 @@ class MainActivity : Activity() {
     // Neeche ki list mein buttons TARJEEH (priority) ki tarteeb mein hain: jitni ijazat ho utne
     // shuru ke buttons lagte hain. Tarteeb badalni ho to "prio" list ke naam aage peeche karein.
     // Naam: pp = play/pause, prev = pichli, next = agli, min = minimize (background),
-    //       rew = 10 second peeche, fwd = 10 second aage
-    private val prio = listOf("pp", "prev", "next", "min", "rew", "fwd")
-    private val shownOrder = listOf("prev", "rew", "pp", "fwd", "next", "min")
+    private val prio = listOf("pp", "next", "min")
+    private val shownOrder = listOf("pp", "next", "min")
 
     private fun pipIcon(kind: String): Icon {
         val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
@@ -898,6 +971,7 @@ class MainActivity : Activity() {
         // Popup mein player ke buttons nahi dikhane
         playerView.useController = !isInPictureInPictureMode
         reelCol.visibility = if (reel() && !isInPictureInPictureMode) View.VISIBLE else View.GONE
+        if (isInPictureInPictureMode) topIcons.visibility = View.GONE
         if (isInPictureInPictureMode) hud.visibility = View.GONE
     }
 
