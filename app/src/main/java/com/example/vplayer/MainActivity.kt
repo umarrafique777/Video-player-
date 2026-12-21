@@ -628,6 +628,7 @@ class MainActivity : Activity() {
             c.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     keepOn(isPlaying)
+                    updatePipParams()
                 }
 
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -715,37 +716,141 @@ class MainActivity : Activity() {
     private var minimized = false
     private var pipRecv: BroadcastReceiver? = null
 
-    // Popup ke X ke saath ek "minimize" button: popup band ho jata hai, awaaz background mein chalti rehti hai
-    private fun pipActions(): List<RemoteAction> {
-        if (Build.VERSION.SDK_INT < 26) return emptyList()
+    // ===== Popup ke buttons =====
+    // Android phone par aam taur par sirf 3 buttons ki ijazat deta hai (kuch phones par ziyada).
+    // Neeche ki list mein buttons TARJEEH (priority) ki tarteeb mein hain: jitni ijazat ho utne
+    // shuru ke buttons lagte hain. Tarteeb badalni ho to "prio" list ke naam aage peeche karein.
+    // Naam: pp = play/pause, prev = pichli, next = agli, min = minimize (background),
+    //       rew = 10 second peeche, fwd = 10 second aage
+    private val prio = listOf("pp", "prev", "next", "min", "rew", "fwd")
+    private val shownOrder = listOf("prev", "rew", "pp", "fwd", "next", "min")
+
+    private fun pipIcon(kind: String): Icon {
         val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
             strokeWidth = 8f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        cv.drawLine(28f, 34f, 48f, 54f, p)   // neeche ki taraf nishan
-        cv.drawLine(48f, 54f, 68f, 34f, p)
-        cv.drawLine(28f, 72f, 68f, 72f, p)   // neeche patti
-        val pi = PendingIntent.getBroadcast(
-            this, 7, Intent(actMin).setPackage(packageName),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val title = if (isUr()) "بیک گراؤنڈ" else "Background"
-        return listOf(RemoteAction(Icon.createWithBitmap(bmp), title, title, pi))
+        fun tri(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+            val pa = android.graphics.Path()
+            pa.moveTo(x1, y1); pa.lineTo(x2, y2); pa.lineTo(x3, y3); pa.close()
+            cv.drawPath(pa, fill)
+        }
+        when (kind) {
+            "play" -> tri(34f, 24f, 34f, 72f, 74f, 48f)
+            "pause" -> {
+                cv.drawRect(30f, 26f, 43f, 70f, fill)
+                cv.drawRect(53f, 26f, 66f, 70f, fill)
+            }
+            "prev" -> {
+                cv.drawRect(24f, 26f, 32f, 70f, fill)
+                tri(72f, 26f, 72f, 70f, 36f, 48f)
+            }
+            "next" -> {
+                cv.drawRect(64f, 26f, 72f, 70f, fill)
+                tri(24f, 26f, 24f, 70f, 60f, 48f)
+            }
+            "rew" -> {
+                tri(48f, 28f, 48f, 68f, 22f, 48f)
+                tri(74f, 28f, 74f, 68f, 48f, 48f)
+            }
+            "fwd" -> {
+                tri(22f, 28f, 22f, 68f, 48f, 48f)
+                tri(48f, 28f, 48f, 68f, 74f, 48f)
+            }
+            else -> {   // min: neeche ka nishan aur patti
+                cv.drawLine(28f, 34f, 48f, 54f, line)
+                cv.drawLine(48f, 54f, 68f, 34f, line)
+                cv.drawLine(28f, 72f, 68f, 72f, line)
+            }
+        }
+        return Icon.createWithBitmap(bmp)
+    }
+
+    private fun pipActions(): List<RemoteAction> {
+        if (Build.VERSION.SDK_INT < 26) return emptyList()
+        val max = try {
+            maxNumPictureInPictureActions
+        } catch (_: Exception) {
+            3
+        }.coerceAtLeast(1)
+        val picked = prio.take(max)
+        val playing = controller?.isPlaying == true
+        val out = ArrayList<RemoteAction>()
+        for ((n, k) in shownOrder.withIndex()) {
+            if (k !in picked) continue
+            val ur = isUr()
+            val title = when (k) {
+                "pp" -> if (playing) (if (ur) "روکیں" else "Pause") else (if (ur) "چلائیں" else "Play")
+                "prev" -> if (ur) "پچھلی" else "Previous"
+                "next" -> if (ur) "اگلی" else "Next"
+                "rew" -> if (ur) "10 سیکنڈ پیچھے" else "Back 10s"
+                "fwd" -> if (ur) "10 سیکنڈ آگے" else "Forward 10s"
+                else -> if (ur) "بیک گراؤنڈ" else "Background"
+            }
+            val icon = pipIcon(if (k == "pp") (if (playing) "pause" else "play") else k)
+            val pi = PendingIntent.getBroadcast(
+                this, 10 + n, Intent(actMin).setPackage(packageName).putExtra("act", k),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            out.add(RemoteAction(icon, title, title, pi))
+        }
+        return out
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder()
+        val vs = controller?.videoSize
+        if (vs != null && vs.width > 0 && vs.height > 0) {
+            val ratio = (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.38f)
+            b.setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+        }
+        b.setActions(pipActions())
+        return b.build()
+    }
+
+    // Play/pause badalne par popup ke button ka nishan bhi badle
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT < 26 || !isInPictureInPictureMode) return
+        try {
+            setPictureInPictureParams(buildPipParams())
+        } catch (_: Exception) {
+        }
     }
 
     private fun regPipRecv() {
         if (pipRecv != null) return
         val r = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, i: Intent?) {
-                minimized = true
-                PipState.active = false
-                PipState.keepUntil = System.currentTimeMillis() + 8000
-                finishAndRemoveTask()   // popup band, video background mein chalti rahe
+                val c = controller
+                when (i?.getStringExtra("act")) {
+                    "pp" -> c?.let { if (it.isPlaying) it.pause() else it.play() }
+                    "prev" -> c?.let {
+                        if (it.hasPreviousMediaItem()) it.seekToPreviousMediaItem() else it.seekTo(0L)
+                        it.play()
+                    }
+                    "next" -> c?.let {
+                        if (it.hasNextMediaItem()) it.seekToNextMediaItem()
+                        it.play()
+                    }
+                    "rew" -> c?.let { it.seekTo((it.currentPosition - 10000L).coerceAtLeast(0L)) }
+                    "fwd" -> c?.let {
+                        val dur = if (it.duration > 0) it.duration else Long.MAX_VALUE
+                        it.seekTo((it.currentPosition + 10000L).coerceAtMost(dur))
+                    }
+                    else -> {
+                        // minimize: popup band, video background mein chalti rahe
+                        minimized = true
+                        PipState.active = false
+                        PipState.keepUntil = System.currentTimeMillis() + 8000
+                        finishAndRemoveTask()
+                    }
+                }
             }
         }
         pipRecv = r
@@ -771,12 +876,7 @@ class MainActivity : Activity() {
         val c = controller ?: return false
         if (!c.isPlaying || !hasVideoPicture()) return false
         return try {
-            val vs = c.videoSize
-            val ratio = (vs.width * vs.pixelWidthHeightRatio / vs.height).coerceIn(0.42f, 2.38f)
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
-                .setActions(pipActions())
-                .build()
+            val params = buildPipParams()
             val ok = enterPictureInPictureMode(params)
             if (ok) PipState.active = true
             ok
