@@ -71,6 +71,17 @@ object Lang {
         "back0" to "Stop playback",
         "back1" to "Popup window (PiP)",
         "back2" to "Keep playing in background",
+        // ---- reel mode ----
+        "reel_mode" to "Reel mode (TikTok style)",
+        "on" to "On",
+        "off" to "Off",
+        "add_to_pl" to "Add to playlist",
+        "fav_added" to "Added to favorites",
+        "fav_removed" to "Removed from favorites",
+        "share" to "Share",
+        "pl_added" to "Added to",
+        "pl_has" to "Already in",
+        "no_prev" to "This is the first video",
         // ---- playlist ----
         "playlists_title" to "Playlists",
         "new_pl" to "New playlist",
@@ -130,6 +141,17 @@ object Lang {
         "back0" to "پلے بیک بند ہو جائے",
         "back1" to "پاپ اپ ونڈو میں چلے",
         "back2" to "بیک گراؤنڈ میں چلتی رہے",
+        // ---- reel mode ----
+        "reel_mode" to "ریل موڈ (ٹک ٹاک انداز)",
+        "on" to "آن",
+        "off" to "آف",
+        "add_to_pl" to "پلے لسٹ میں شامل کریں",
+        "fav_added" to "پسندیدہ میں شامل ہو گئی",
+        "fav_removed" to "پسندیدہ سے ہٹا دی",
+        "share" to "شیئر کریں",
+        "pl_added" to "شامل ہو گئی:",
+        "pl_has" to "پہلے سے موجود ہے:",
+        "no_prev" to "یہ پہلی ویڈیو ہے",
         // ---- playlist ----
         "playlists_title" to "پلے لسٹس",
         "new_pl" to "نئی پلے لسٹ",
@@ -368,6 +390,7 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     val lang = prefs.getString("lang", "en")
     val bm = prefs.getInt("bright", 0)
     val backMode = prefs.getInt("backmode", 2)
+    val reel = prefs.getBoolean("reel", false)
     val items = arrayOf(
         t("rotation") + ": " + rotName(rot),
         t("view") + ": " + t(if (grid) "grid" else "list"),
@@ -375,7 +398,8 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
         t("startup") + ": " + t("start" + prefs.getInt("startup", 0)),
         t("language") + ": " + (if (lang == "ur") "اردو" else "English"),
         t("bright_mode") + ": " + t(if (bm == 1) "bright_manual" else "bright_auto"),
-        t("back_action") + ": " + t("back$backMode")
+        t("back_action") + ": " + t("back$backMode"),
+        t("reel_mode") + ": " + t(if (reel) "on" else "off")
     )
     AlertDialog.Builder(act)
         .setTitle(t("settings"))
@@ -410,6 +434,10 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
                 6 -> choose("back_action", Array(3) { t("back$it") }, backMode) {
                     prefs.edit().putInt("backmode", it).apply()
                     onChanged("back")
+                }
+                7 -> choose("reel_mode", arrayOf(t("off"), t("on")), if (reel) 1 else 0) {
+                    prefs.edit().putBoolean("reel", it == 1).apply()
+                    onChanged("reel")
                 }
             }
         }
