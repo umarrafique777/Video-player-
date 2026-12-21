@@ -159,15 +159,14 @@ object Lang {
 
 fun tr(ctx: Context, key: String): String = Lang.get(ctx, key)
 
-// Naye default (ek hi dafa lagte hain): brightness = Auto, gallery = List.
-// Purani install mein jo pehle se Manual / Grid save tha wo bhi ek dafa wapis default par aa jata hai.
+// Naye default (ek hi dafa lagte hain): gallery = Grid.
+// Brightness pehle se Auto set ho chuki hai, wo yahan dobara nahi chhedi jati.
 fun migrateDefaults(ctx: Context) {
     val sp = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
-    if (sp.getBoolean("defaults_v3", false)) return
+    if (sp.getBoolean("defaults_v4", false)) return
     sp.edit()
-        .putInt("bright", 0)
-        .putBoolean("grid", false)
-        .putBoolean("defaults_v3", true)
+        .putBoolean("grid", true)
+        .putBoolean("defaults_v4", true)
         .apply()
 }
 
@@ -365,7 +364,7 @@ fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit) {
     }
 
     val rot = prefs.getInt("rot", 0)
-    val grid = prefs.getBoolean("grid", false)
+    val grid = prefs.getBoolean("grid", true)
     val lang = prefs.getString("lang", "en")
     val bm = prefs.getInt("bright", 0)
     val backMode = prefs.getInt("backmode", 2)
@@ -600,6 +599,8 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // Popup ke minimize button se task hata hai: video background mein chalti rahe
+        if (System.currentTimeMillis() < PipState.keepUntil) return
         session?.player?.let { p ->
             savePlayback(this, p)
             saveVideoPos(this, p)
