@@ -1,6 +1,7 @@
 package com.example.vplayer
 
 import android.Manifest
+import android.animation.LayoutTransition
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
@@ -21,11 +22,13 @@ import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.AbsListView
 import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -73,6 +76,11 @@ class GalleryActivity : Activity() {
     private var standalone = false           // true = popup ke dauran alag task mein khuli gallery
     private var loaded = false
     private lateinit var header: TextView
+    private lateinit var largeTitle: TextView
+    private lateinit var backBtn: TextView
+    private var scrolled = false
+    private var busy = false                // khulne ki animation chal rahi hai
+    private var langAtStart = "en"
     private lateinit var actions: LinearLayout
     private lateinit var denyBox: LinearLayout
     private lateinit var listV: View
@@ -205,6 +213,8 @@ class GalleryActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Naye default (brightness Auto, gallery List) ek dafa lagao
         migrateDefaults(this)
+        langAtStart = prefs.getString("lang", "en") ?: "en"
+        if (!intent.getBooleanExtra("standalone", false)) overridePendingTransition(0, 0)
         // Screen ghumane (rotate) par wahi screen wapis aaye, is liye "gkind" yaad rakhte hain
         val kind = if (savedInstanceState != null) (prefs.getString("gkind", "v") ?: "v")
         else (intent.getStringExtra("kind") ?: "v")
@@ -223,22 +233,29 @@ class GalleryActivity : Activity() {
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.BLACK)
 
-        // Sab se oopar: title (left) aur Settings button (right)
+        // Sab se oopar: chhoti patti (peeche ‹, naam, chhote icons) aur uske neeche bada naam
+        // (bada naam sirf folder/playlist ki fehrist par, aur oopar scroll karne par chhota ho jata hai)
+        val topBox = LinearLayout(this)
+        topBox.orientation = LinearLayout.VERTICAL
+        topBox.layoutTransition = LayoutTransition()
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(16), dp(12), dp(10), dp(8))
+        top.setPadding(dp(6), dp(6), dp(6), 0)
+        backBtn = iconBtn("‹", 32f) { handleBack() }
+        backBtn.visibility = View.GONE
+        top.addView(backBtn)
         header = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 20f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(8), 0, dp(8), 0)
         }
-        header.text = titleNow()
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // Player par wapis jao (jo chal raha hai wo background mein chalta rehta hai)
         if (exitOnRoot || standalone) {
-            top.addView(mkBtn(this, "🎬") {
+            top.addView(iconBtn("🎬", 22f) {
                 if (standalone) {
                     startActivity(
                         Intent(this, MainActivity::class.java)
@@ -250,16 +267,20 @@ class GalleryActivity : Activity() {
                 finish()
             })
         }
-        top.addView(mkBtn(this, "⚙") {
-            showSettingsDialog(this) { k ->
-                when (k) {
-                    "rot" -> applyRotation(this)
-                    "bright" -> applyBrightness(this)
-                    "grid", "lang" -> recreate()
-                }
-            }
+        top.addView(iconBtn("⚙", 24f) {
+            startActivity(Intent(this, SettingsActivity::class.java))
         })
-        root.addView(top, LinearLayout.LayoutParams(-1, -2))
+        topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
+        largeTitle = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 32f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(20), dp(2), dp(20), dp(10))
+        }
+        topBox.addView(largeTitle, LinearLayout.LayoutParams(-1, -2))
+        root.addView(topBox, LinearLayout.LayoutParams(-1, -2))
+        refreshHeader()
 
         // Playlist ke andar ki buttons (New / Play all / Add / Rename / Delete)
         actions = LinearLayout(this)
@@ -291,7 +312,7 @@ class GalleryActivity : Activity() {
             g.horizontalSpacing = dp(4)
             g.verticalSpacing = dp(4)
             g.adapter = rowAdapter
-            g.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos)?.let { onRow(it) } }
+            g.setOnItemClickListener { _, v, pos, _ -> rows.getOrNull(pos)?.let { onRow(it, v) } }
             g.setOnItemLongClickListener { _, _, pos, _ ->
                 rows.getOrNull(pos)?.let { onRowLong(it) }
                 true
@@ -300,7 +321,7 @@ class GalleryActivity : Activity() {
         } else {
             val l = ListView(this)
             l.adapter = rowAdapter
-            l.setOnItemClickListener { _, _, pos, _ -> rows.getOrNull(pos)?.let { onRow(it) } }
+            l.setOnItemClickListener { _, v, pos, _ -> rows.getOrNull(pos)?.let { onRow(it, v) } }
             l.setOnItemLongClickListener { _, _, pos, _ ->
                 rows.getOrNull(pos)?.let { onRowLong(it) }
                 true
@@ -308,6 +329,16 @@ class GalleryActivity : Activity() {
             listV = l
         }
         root.addView(listV, LinearLayout.LayoutParams(-1, 0, 1f))
+        (listV as? AbsListView)?.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
+            override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) {
+                val sc = first > 0 || (view.getChildAt(0)?.top ?: 0) < -dp(8)
+                if (sc != scrolled) {
+                    scrolled = sc
+                    applyCollapse()
+                }
+            }
+        })
 
         // Neeche wali 4 buttons ki patti (sirf yahin, home screen par)
         bar = buildBar(
@@ -336,7 +367,132 @@ class GalleryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        applyRotation(this)
+        applyBrightness(this)
+        // Settings mein gallery ka andaz ya zubaan badli ho to screen naye sire se banao
+        if (prefs.getBoolean("grid", true) != grid || (prefs.getString("lang", "en") ?: "en") != langAtStart) {
+            recreate()
+            return
+        }
         if (!loaded && !plMode && hasPerm()) load()
+    }
+
+    // ===================== Header (bada naam / chhoti patti) aur icons =====================
+
+    private fun iconBtn(label: String, size: Float, action: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = size
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setOnClickListener { action() }
+    }
+
+    // Folder/playlist ki fehrist (root) par: bada naam. Kisi folder ke andar: chhota naam aur peeche ka nishan.
+    private fun isRootLevel(): Boolean = if (plMode) plOpen == null else current == null
+
+    private fun refreshHeader() {
+        val title = titleNow()
+        header.text = title
+        largeTitle.text = title
+        backBtn.visibility = if (isRootLevel()) View.GONE else View.VISIBLE
+        if (isRootLevel() && !scrolled) {
+            // fehrist ke shuru mein
+        } else if (!isRootLevel()) {
+            scrolled = false
+        }
+        applyCollapse()
+    }
+
+    private fun applyCollapse() {
+        val large = isRootLevel() && !scrolled
+        largeTitle.visibility = if (large) View.VISIBLE else View.GONE
+        header.animate().alpha(if (large) 0f else 1f).setDuration(160).start()
+    }
+
+    // ===================== Video kholne / wapis aane ki animation =====================
+
+    private fun makeOverlay(img: ImageView): ImageView {
+        val ov = ImageView(this)
+        ov.scaleType = ImageView.ScaleType.CENTER_CROP
+        ov.setBackgroundColor(0xFF222222.toInt())
+        ov.setImageDrawable(img.drawable)
+        return ov
+    }
+
+    // Thumbnail apni jagah se phail kar poori screen bhar leta hai, phir player khulta hai
+    private fun expandFrom(cell: View, then: () -> Unit) {
+        val img = (cell as? LinearLayout)?.getChildAt(0) as? ImageView
+        val decor = window.decorView as? ViewGroup
+        if (img == null || decor == null || img.width == 0 || img.height == 0) {
+            then()
+            return
+        }
+        val loc = IntArray(2)
+        img.getLocationInWindow(loc)
+        val w = img.width
+        val h = img.height
+        val ov = makeOverlay(img)
+        decor.addView(ov, FrameLayout.LayoutParams(w, h))
+        ov.translationX = loc[0].toFloat()
+        ov.translationY = loc[1].toFloat()
+        val sw = decor.width.toFloat()
+        val sh = decor.height.toFloat()
+        val sc = maxOf(sw / w, sh / h)
+        busy = true
+        ov.animate()
+            .scaleX(sc).scaleY(sc)
+            .translationX(sw / 2f - w / 2f).translationY(sh / 2f - h / 2f)
+            .setDuration(260)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { then() }
+            .start()
+    }
+
+    // Player se wapis aane par: poori screen wali tasveer sikud kar usi thumbnail mein samaa jati hai
+    private fun playReturnAnim() {
+        val decor = window.decorView as? ViewGroup ?: return
+        val id = prefs.getLong("lastItemId", -1L)
+        val lv = listV as? AbsListView
+        val pos = rows.indexOfFirst { it.item?.id == id }
+        val cell = if (lv != null && pos >= lv.firstVisiblePosition && pos <= lv.lastVisiblePosition)
+            lv.getChildAt(pos - lv.firstVisiblePosition) else null
+        val img = (cell as? LinearLayout)?.getChildAt(0) as? ImageView
+        if (img == null || img.width == 0 || img.height == 0) {
+            // Thumbnail nazar nahi aa raha: halka sa zoom + fade
+            decor.alpha = 0f
+            decor.scaleX = 1.06f
+            decor.scaleY = 1.06f
+            decor.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
+            return
+        }
+        val loc = IntArray(2)
+        img.getLocationInWindow(loc)
+        val w = img.width
+        val h = img.height
+        val ov = makeOverlay(img)
+        decor.addView(ov, FrameLayout.LayoutParams(w, h))
+        val sw = decor.width.toFloat()
+        val sh = decor.height.toFloat()
+        val sc = maxOf(sw / w, sh / h)
+        ov.scaleX = sc
+        ov.scaleY = sc
+        ov.translationX = sw / 2f - w / 2f
+        ov.translationY = sh / 2f - h / 2f
+        ov.animate()
+            .scaleX(1f).scaleY(1f)
+            .translationX(loc[0].toFloat()).translationY(loc[1].toFloat())
+            .alpha(0f)
+            .setDuration(280)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { decor.removeView(ov) }
+            .start()
+    }
+
+    // Animation ke saath (agar mumkin ho) kaam karo
+    private fun launchWith(cell: View?, action: () -> Unit) {
+        if (busy) return
+        if (standalone || cell == null) action() else expandFrom(cell, action)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -373,7 +529,7 @@ class GalleryActivity : Activity() {
         all.clear()
         rows.clear()
         rowAdapter.notifyDataSetChanged()
-        header.text = titleNow()
+        refreshHeader()
         buildActions()
         if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
     }
@@ -399,6 +555,8 @@ class GalleryActivity : Activity() {
         }
         setResult(RESULT_OK, Intent())
         finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     private fun playViaService() {
@@ -487,6 +645,7 @@ class GalleryActivity : Activity() {
             val lk = prefs.getString("lastKind", "v")
             if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) {
                 showItems(lf)
+                if (exitOnRoot && !standalone) listV.postDelayed({ playReturnAnim() }, 140)
             }
         }
     }
@@ -546,7 +705,7 @@ class GalleryActivity : Activity() {
             }
             rows.add(Row("📁 $b", sub, ContentUris.withAppendedId(baseUri(), l[0].id), isAudio, bucket = b))
         }
-        header.text = titleNow()
+        refreshHeader()
         buildActions()
         if (pickFor != null) updatePickBar()
         rowAdapter.notifyDataSetChanged()
@@ -561,7 +720,7 @@ class GalleryActivity : Activity() {
             val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
             rows.add(Row(mark + v.name, fmt(v.dur), u, isAudio, item = v))
         }
-        header.text = titleNow()
+        refreshHeader()
         buildActions()
         if (pickFor != null) updatePickBar()
         rowAdapter.notifyDataSetChanged()
@@ -600,7 +759,7 @@ class GalleryActivity : Activity() {
                 )
             )
         }
-        header.text = titleNow()
+        refreshHeader()
         buildActions()
         rowAdapter.notifyDataSetChanged()
         restoreScroll()
@@ -622,7 +781,7 @@ class GalleryActivity : Activity() {
                 )
             )
         }
-        header.text = titleNow()
+        refreshHeader()
         buildActions()
         rowAdapter.notifyDataSetChanged()
         restoreScroll()
@@ -712,6 +871,7 @@ class GalleryActivity : Activity() {
             .putString("lastKind", "p")
             .putString("lastPl", name)
             .putBoolean("resumePl", true)
+            .putLong("lastItemId", -1L)
             .apply()
         deliver()
     }
@@ -777,7 +937,7 @@ class GalleryActivity : Activity() {
 
     // ===================== Row dabana =====================
 
-    private fun onRow(r: Row) {
+    private fun onRow(r: Row, cell: View? = null) {
         saveScroll()
         val b = r.bucket
         if (b != null) {
@@ -786,7 +946,7 @@ class GalleryActivity : Activity() {
         }
         val p = r.pl
         if (p != null) {
-            if (r.idx < 0) showPlaylistItems(p) else playPlaylist(p, r.idx)
+            if (r.idx < 0) showPlaylistItems(p) else launchWith(cell) { playPlaylist(p, r.idx) }
             return
         }
         val item = r.item ?: return
@@ -803,8 +963,9 @@ class GalleryActivity : Activity() {
             .putString("lastFolder", cur)
             .putString("lastKind", if (isAudio) "a" else "v")
             .putBoolean("resumePl", false)
+            .putLong("lastItemId", item.id)
             .apply()
-        deliver()
+        launchWith(cell) { deliver() }
     }
 
     // Der tak dabane par: playlist ya uski file par options
