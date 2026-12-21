@@ -213,7 +213,7 @@ class GalleryActivity : Activity() {
         prefs.edit().putString("gkind", kind).apply()
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
         standalone = intent.getBooleanExtra("standalone", false)
-        grid = prefs.getBoolean("grid", false)   // default: List
+        grid = prefs.getBoolean("grid", true)   // default: Grid
 
         applyRotation(this)
         applyBrightness(this)
