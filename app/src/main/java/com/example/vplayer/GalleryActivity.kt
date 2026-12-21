@@ -379,11 +379,22 @@ class GalleryActivity : Activity() {
     }
 
     // Chuni hui file player ko do. Normal gallery result wapis karti hai.
-    // Alag (popup wali) gallery gallery band nahi karti: file seedha chalti hui service ko deti hai,
-    // aur popup mein nayi video chalne lagti hai.
+    // Alag (popup wali) gallery: popup chal raha ho to gallery band nahi hoti, nayi video popup mein chalti hai.
+    // Popup na ho to player screen normal tareeqe se khulti hai.
     private fun deliver() {
         if (standalone) {
-            playViaService()
+            if (PipState.active) {
+                // Popup chal raha hai: nayi video popup mein chale, gallery khuli rahe
+                playViaService()
+            } else {
+                // Popup nahi hai (minimize ho chuka): aam tareeqe se player screen khule
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .putExtra("fromHolder", true)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                )
+                finish()
+            }
             return
         }
         setResult(RESULT_OK, Intent())
