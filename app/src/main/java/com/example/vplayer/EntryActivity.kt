@@ -10,6 +10,10 @@ import android.os.Bundle
 object PipState {
     @Volatile
     var active = false
+
+    // Is waqt tak service ko "task hata" par rukna / band nahi hona (minimize button ke liye)
+    @Volatile
+    var keepUntil = 0L
 }
 
 // Ye ab app ke icon wali "darwaza" activity hai (sirf kuch dair ke liye, nazar nahi aati).
