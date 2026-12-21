@@ -6,14 +6,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.style.RelativeSizeSpan
+import android.util.TypedValue
+import android.view.View
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
@@ -97,6 +103,24 @@ object Lang {
         "i_dur" to "Duration",
         "i_res" to "Resolution",
         "i_folder" to "Folder",
+        "interface" to "Interface",
+        "interface_desc" to "Theme, button colour and style",
+        "theme" to "App theme",
+        "theme0" to "Dark",
+        "theme1" to "Light",
+        "theme2" to "Follow phone",
+        "accent" to "Button colour",
+        "btn_shape" to "Button shape",
+        "shape0" to "Rounded",
+        "shape1" to "Extra round",
+        "shape2" to "Square",
+        "grid_cols" to "Grid columns",
+        "c0" to "🔵 Blue",
+        "c1" to "🟢 Green",
+        "c2" to "🟠 Orange",
+        "c3" to "🔴 Red",
+        "c4" to "🟣 Purple",
+        "c5" to "🟡 Yellow",
         // ---- playlist ----
         "playlists_title" to "Playlists",
         "new_pl" to "New playlist",
@@ -182,6 +206,24 @@ object Lang {
         "i_dur" to "دورانیہ",
         "i_res" to "ریزولوشن",
         "i_folder" to "فولڈر",
+        "interface" to "انٹرفیس",
+        "interface_desc" to "تھیم، بٹن کا رنگ اور انداز",
+        "theme" to "ایپ کی تھیم",
+        "theme0" to "ڈارک",
+        "theme1" to "لائٹ",
+        "theme2" to "فون کے مطابق",
+        "accent" to "بٹن کا رنگ",
+        "btn_shape" to "بٹن کی شکل",
+        "shape0" to "گول کنارے",
+        "shape1" to "بہت گول",
+        "shape2" to "چوکور",
+        "grid_cols" to "گرڈ کے کالم",
+        "c0" to "🔵 نیلا",
+        "c1" to "🟢 ہرا",
+        "c2" to "🟠 نارنجی",
+        "c3" to "🔴 سرخ",
+        "c4" to "🟣 جامنی",
+        "c5" to "🟡 پیلا",
         // ---- playlist ----
         "playlists_title" to "پلے لسٹس",
         "new_pl" to "نئی پلے لسٹ",
@@ -321,6 +363,77 @@ object Playlists {
     }
 }
 
+// ===================== Theme (dark/light, rang, button ki shakal) =====================
+
+object Th {
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("vp", Context.MODE_PRIVATE)
+
+    // 0 = dark, 1 = light, 2 = phone ke mutabiq
+    fun isDark(ctx: Context): Boolean = when (sp(ctx).getInt("theme", 0)) {
+        0 -> true
+        1 -> false
+        else -> (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+
+    fun bg(ctx: Context): Int = if (isDark(ctx)) 0xFF000000.toInt() else 0xFFF2F3F7.toInt()
+    fun card(ctx: Context): Int = if (isDark(ctx)) 0xFF1C1C21.toInt() else Color.WHITE
+    fun fg(ctx: Context): Int = if (isDark(ctx)) Color.WHITE else 0xFF16171B.toInt()
+    fun sub(ctx: Context): Int = if (isDark(ctx)) 0xFFA0A0AA.toInt() else 0xFF6A6F7A.toInt()
+    fun thumbBg(ctx: Context): Int = if (isDark(ctx)) 0xFF222222.toInt() else 0xFFD9DCE2.toInt()
+
+    // Button ka rang (default neela)
+    val accents = intArrayOf(
+        0xFF2979FF.toInt(),   // neela
+        0xFF1FA85A.toInt(),   // hara
+        0xFFFF7A1A.toInt(),   // narangi
+        0xFFE53935.toInt(),   // surkh
+        0xFF8E44AD.toInt(),   // jamni
+        0xFFE0A100.toInt()    // peela
+    )
+
+    fun accent(ctx: Context): Int = sp(ctx).getInt("accent", accents[0])
+
+    // Button ke kone: 0 gol, 1 bohat gol, 2 chokor
+    fun radiusDp(ctx: Context): Int = when (sp(ctx).getInt("shape", 0)) {
+        0 -> 16
+        1 -> 30
+        else -> 4
+    }
+
+    fun cols(ctx: Context): Int = sp(ctx).getInt("cols", 3).coerceIn(2, 4)
+
+    fun darken(c: Int, f: Float): Int =
+        Color.rgb((Color.red(c) * f).toInt(), (Color.green(c) * f).toInt(), (Color.blue(c) * f).toInt())
+
+    // In mein se kuch bhi badle to screen dobara banani hai
+    fun sig(ctx: Context): String {
+        val p = sp(ctx)
+        return listOf(
+            p.getInt("theme", 0), p.getInt("accent", accents[0]), p.getInt("shape", 0),
+            p.getInt("cols", 3), p.getBoolean("grid", true), p.getString("lang", "en")
+        ).joinToString("|")
+    }
+
+    // Status bar / navigation bar ka rang theme ke mutabiq
+    @Suppress("DEPRECATION")
+    fun applyBars(act: Activity) {
+        val b = bg(act)
+        act.window.statusBarColor = b
+        act.window.navigationBarColor = b
+        if (Build.VERSION.SDK_INT >= 23) {
+            var f = act.window.decorView.systemUiVisibility
+            f = if (isDark(act)) f and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            else f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (Build.VERSION.SDK_INT >= 26) {
+                f = if (isDark(act)) f and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+                else f or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            act.window.decorView.systemUiVisibility = f
+        }
+    }
+}
+
 // ===================== Shared UI =====================
 
 // Button ka andaaz yahan se badlein (ab chhota aur khoobsurat)
@@ -339,14 +452,49 @@ fun mkBtn(ctx: Context, label: String, weighted: Boolean = false, action: () -> 
     b.minimumHeight = 0
     b.setPadding(dp(10), dp(6), dp(10), dp(6))
     b.stateListAnimator = null
+    val ac = Th.accent(ctx)                // button ka rang (Settings > Interface se badalta hai)
     val bg = GradientDrawable(
         GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(0xEE3A3A44.toInt(), 0xEE1E1E24.toInt())   // button ka rang (oopar se neeche)
+        intArrayOf(ac, Th.darken(ac, 0.78f))
     )
-    bg.cornerRadius = dp(16).toFloat()     // kone kitne gol hon
-    bg.setStroke(dp(1), 0x44FFFFFF)        // kinara
+    bg.cornerRadius = dp(Th.radiusDp(ctx)).toFloat()     // kone kitne gol hon
     b.background = bg
     val lp = if (weighted) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-2, -2)
+    lp.setMargins(dp(3), 0, dp(3), 0)
+    b.layoutParams = lp
+    b.setOnClickListener { action() }
+    return b
+}
+
+// Neeche wali patti ka button: bada, bold likha, saath chhota icon. Lafz poora aata hai
+// (jagah kam ho to likha khud chhota ho jata hai).
+fun barBtn(ctx: Context, icon: String, label: String, action: () -> Unit): Button {
+    val d = ctx.resources.displayMetrics.density
+    fun dp(v: Int) = (v * d).toInt()
+    val b = Button(ctx)
+    val sp = SpannableString("$icon $label")
+    sp.setSpan(RelativeSizeSpan(0.8f), 0, icon.length, 0)     // icon chhota
+    b.text = sp
+    b.setAllCaps(false)
+    b.typeface = Typeface.DEFAULT_BOLD
+    b.setTextColor(Color.WHITE)
+    b.maxLines = 1
+    b.minWidth = 0
+    b.minimumWidth = 0
+    b.minHeight = 0
+    b.minimumHeight = 0
+    b.setPadding(dp(4), dp(13), dp(4), dp(13))
+    b.stateListAnimator = null
+    if (Build.VERSION.SDK_INT >= 26) {
+        b.setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+    } else {
+        b.textSize = 13f
+    }
+    val ac = Th.accent(ctx)
+    val bg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(ac, Th.darken(ac, 0.78f)))
+    bg.cornerRadius = dp(Th.radiusDp(ctx)).toFloat()
+    b.background = bg
+    val lp = LinearLayout.LayoutParams(0, -2, 1f)
     lp.setMargins(dp(3), 0, dp(3), 0)
     b.layoutParams = lp
     b.setOnClickListener { action() }
@@ -364,10 +512,10 @@ fun buildBar(
     val bar = LinearLayout(act)
     bar.orientation = LinearLayout.HORIZONTAL
     bar.gravity = Gravity.CENTER
-    bar.addView(mkBtn(act, "🖼 " + tr(act, "gallery"), true, onVideo))
-    bar.addView(mkBtn(act, "🎵 " + tr(act, "audio"), true, onAudio))
-    bar.addView(mkBtn(act, "📋 " + tr(act, "playlist"), true, onPlaylist))
-    bar.addView(mkBtn(act, "📂 " + tr(act, "file"), true, onFile))
+    bar.addView(barBtn(act, "🖼", tr(act, "gallery"), onVideo))
+    bar.addView(barBtn(act, "🎵", tr(act, "audio"), onAudio))
+    bar.addView(barBtn(act, "📋", tr(act, "playlist"), onPlaylist))
+    bar.addView(barBtn(act, "📂", tr(act, "file"), onFile))
     return bar
 }
 
