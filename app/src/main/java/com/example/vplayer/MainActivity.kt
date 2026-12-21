@@ -39,6 +39,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -74,6 +76,7 @@ class MainActivity : Activity() {
     private lateinit var reelCol: LinearLayout
     private lateinit var favBtn: TextView
     private var swipeY = 0f
+    private var reelBusy = false      // slide animation chal rahi hai
     private val favName = "⭐ Favorites"
 
     private var mode = 0
@@ -319,6 +322,34 @@ class MainActivity : Activity() {
             startActivity(Intent.createChooser(i, t("share")))
         } catch (_: Exception) {
         }
+    }
+
+    // Swipe chhodne par: kaafi kheenchi ho to purani video bahar jati hai aur nayi doosri taraf se aati hai,
+    // warna video wapis apni jagah par aa jati hai. (Oopar swipe = agli, neeche swipe = pichli)
+    private fun finishReelSwipe(dy: Float) {
+        val th = playerView.height * 0.12f
+        val h = playerView.height.toFloat()
+        val next = dy > th
+        val prev = dy < -th
+        val back = DecelerateInterpolator()
+        if (!next && !prev) {
+            playerView.animate().translationY(0f).setDuration(150).setInterpolator(back).start()
+            return
+        }
+        if (prev && controller?.hasPreviousMediaItem() != true) {
+            playerView.animate().translationY(0f).setDuration(180).setInterpolator(back).start()
+            show(t("no_prev"))
+            return
+        }
+        val outY = if (next) -h else h
+        reelBusy = true
+        playerView.animate().translationY(outY).setDuration(170).setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                reelStep(next)
+                playerView.translationY = -outY
+                playerView.animate().translationY(0f).setDuration(260).setInterpolator(back)
+                    .withEndAction { reelBusy = false }.start()
+            }.start()
     }
 
     // Oopar swipe = agli file (aakhir mein ho to shuru se), neeche swipe = pichli file
@@ -649,6 +680,9 @@ class MainActivity : Activity() {
             fast = false
             hud.visibility = View.GONE
         }
+        playerView.animate().cancel()
+        playerView.translationY = 0f
+        reelBusy = false
         playerView.player = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
@@ -987,7 +1021,7 @@ class MainActivity : Activity() {
 
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 if (e1 == null) return false
-                if (fast) return true
+                if (fast || reelBusy) return true
                 val w = playerView.width.toFloat(); val h = playerView.height.toFloat()
                 if (mode == 0) {
                     mode = if (abs(dx) > abs(dy)) 3
@@ -1019,7 +1053,11 @@ class MainActivity : Activity() {
                         }
                         show(t("volume") + ": ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/$max")
                     }
-                    4 -> swipeY += dy
+                    4 -> {
+                        swipeY += dy
+                        // Video anguli ke saath saath oopar/neeche khisakti hai
+                        playerView.translationY = -swipeY * 0.9f
+                    }
                     3 -> {
                         seekMs += (-dx * 60).toLong()
                         val sign = if (seekMs >= 0) "+" else "-"
@@ -1044,10 +1082,7 @@ class MainActivity : Activity() {
                         c.seekTo((c.currentPosition + seekMs).coerceIn(0, dur))
                     }
                 }
-                if (mode == 4) {
-                    val th = playerView.height * 0.12f
-                    if (swipeY > th) reelStep(true) else if (swipeY < -th) reelStep(false)
-                }
+                if (mode == 4) finishReelSwipe(swipeY)
                 mode = 0; seekMs = 0
             }
             true
