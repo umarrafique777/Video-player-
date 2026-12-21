@@ -53,6 +53,11 @@
             android:taskAffinity="com.example.vplayer.gallery"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" />
+
         <service
             android:name=".PlaybackService"
             android:exported="true"
