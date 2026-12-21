@@ -80,7 +80,7 @@ class GalleryActivity : Activity() {
     private lateinit var backBtn: TextView
     private var scrolled = false
     private var busy = false                // khulne ki animation chal rahi hai
-    private var langAtStart = "en"
+    private var sigAtStart = ""
     private lateinit var actions: LinearLayout
     private lateinit var denyBox: LinearLayout
     private lateinit var listV: View
@@ -92,6 +92,7 @@ class GalleryActivity : Activity() {
 
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun cellH() = when (Th.cols(this)) { 2 -> 150; 4 -> 80; else -> 100 }   // grid khane ki oonchai (dp)
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
 
     private fun baseUri(): Uri =
@@ -127,19 +128,19 @@ class GalleryActivity : Activity() {
             cell.setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         val iv = ImageView(this)
-        if (grid) cell.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(100)))
+        if (grid) cell.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(cellH())))
         else cell.addView(iv, LinearLayout.LayoutParams(dp(120), dp(80)))
 
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.addView(TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Th.fg(context))
             textSize = if (grid) 12f else 16f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         col.addView(TextView(this).apply {
-            setTextColor(Color.LTGRAY)
+            setTextColor(Th.sub(context))
             textSize = if (grid) 11f else 13f
         })
         if (grid) {
@@ -159,7 +160,7 @@ class GalleryActivity : Activity() {
         val aud = r.aud
         iv.tag = key
         iv.scaleType = ImageView.ScaleType.CENTER
-        iv.setBackgroundColor(0xFF222222.toInt())
+        iv.setBackgroundColor(Th.thumbBg(this))
         if (aud) iv.setImageResource(android.R.drawable.ic_media_play) else iv.setImageBitmap(null)
         if (uri == null) return
         try {
@@ -213,8 +214,8 @@ class GalleryActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Naye default (brightness Auto, gallery List) ek dafa lagao
         migrateDefaults(this)
-        langAtStart = prefs.getString("lang", "en") ?: "en"
-        if (!intent.getBooleanExtra("standalone", false)) overridePendingTransition(0, 0)
+        sigAtStart = Th.sig(this)
+        Th.applyBars(this)
         // Screen ghumane (rotate) par wahi screen wapis aaye, is liye "gkind" yaad rakhte hain
         val kind = if (savedInstanceState != null) (prefs.getString("gkind", "v") ?: "v")
         else (intent.getStringExtra("kind") ?: "v")
@@ -231,7 +232,7 @@ class GalleryActivity : Activity() {
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(Color.BLACK)
+        root.setBackgroundColor(Th.bg(this))
 
         // Sab se oopar: chhoti patti (peeche ‹, naam, chhote icons) aur uske neeche bada naam
         // (bada naam sirf folder/playlist ki fehrist par, aur oopar scroll karne par chhota ho jata hai)
@@ -246,7 +247,7 @@ class GalleryActivity : Activity() {
         backBtn.visibility = View.GONE
         top.addView(backBtn)
         header = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Th.fg(context))
             textSize = 20f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -272,7 +273,7 @@ class GalleryActivity : Activity() {
         })
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply {
-            setTextColor(Color.WHITE)
+            setTextColor(Th.fg(context))
             textSize = 32f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -296,7 +297,7 @@ class GalleryActivity : Activity() {
         denyBox.visibility = View.GONE
         denyBox.addView(TextView(this).apply {
             text = t("perm_needed")
-            setTextColor(Color.WHITE)
+            setTextColor(Th.fg(context))
             textSize = 16f
             gravity = Gravity.CENTER
         })
@@ -308,7 +309,7 @@ class GalleryActivity : Activity() {
 
         if (grid) {
             val g = GridView(this)
-            g.numColumns = 3
+            g.numColumns = Th.cols(this)
             g.horizontalSpacing = dp(4)
             g.verticalSpacing = dp(4)
             g.adapter = rowAdapter
@@ -370,7 +371,7 @@ class GalleryActivity : Activity() {
         applyRotation(this)
         applyBrightness(this)
         // Settings mein gallery ka andaz ya zubaan badli ho to screen naye sire se banao
-        if (prefs.getBoolean("grid", true) != grid || (prefs.getString("lang", "en") ?: "en") != langAtStart) {
+        if (Th.sig(this) != sigAtStart) {
             recreate()
             return
         }
@@ -382,7 +383,7 @@ class GalleryActivity : Activity() {
     private fun iconBtn(label: String, size: Float, action: () -> Unit): TextView = TextView(this).apply {
         text = label
         textSize = size
-        setTextColor(Color.WHITE)
+        setTextColor(Th.fg(context))
         gravity = Gravity.CENTER
         setPadding(dp(12), dp(8), dp(12), dp(8))
         setOnClickListener { action() }
@@ -410,90 +411,8 @@ class GalleryActivity : Activity() {
         header.animate().alpha(if (large) 0f else 1f).setDuration(160).start()
     }
 
-    // ===================== Video kholne / wapis aane ki animation =====================
-
-    private fun makeOverlay(img: ImageView): ImageView {
-        val ov = ImageView(this)
-        ov.scaleType = ImageView.ScaleType.CENTER_CROP
-        ov.setBackgroundColor(0xFF222222.toInt())
-        ov.setImageDrawable(img.drawable)
-        return ov
-    }
-
-    // Thumbnail apni jagah se phail kar poori screen bhar leta hai, phir player khulta hai
-    private fun expandFrom(cell: View, then: () -> Unit) {
-        val img = (cell as? LinearLayout)?.getChildAt(0) as? ImageView
-        val decor = window.decorView as? ViewGroup
-        if (img == null || decor == null || img.width == 0 || img.height == 0) {
-            then()
-            return
-        }
-        val loc = IntArray(2)
-        img.getLocationInWindow(loc)
-        val w = img.width
-        val h = img.height
-        val ov = makeOverlay(img)
-        decor.addView(ov, FrameLayout.LayoutParams(w, h))
-        ov.translationX = loc[0].toFloat()
-        ov.translationY = loc[1].toFloat()
-        val sw = decor.width.toFloat()
-        val sh = decor.height.toFloat()
-        val sc = maxOf(sw / w, sh / h)
-        busy = true
-        ov.animate()
-            .scaleX(sc).scaleY(sc)
-            .translationX(sw / 2f - w / 2f).translationY(sh / 2f - h / 2f)
-            .setDuration(260)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction { then() }
-            .start()
-    }
-
-    // Player se wapis aane par: poori screen wali tasveer sikud kar usi thumbnail mein samaa jati hai
-    private fun playReturnAnim() {
-        val decor = window.decorView as? ViewGroup ?: return
-        val id = prefs.getLong("lastItemId", -1L)
-        val lv = listV as? AbsListView
-        val pos = rows.indexOfFirst { it.item?.id == id }
-        val cell = if (lv != null && pos >= lv.firstVisiblePosition && pos <= lv.lastVisiblePosition)
-            lv.getChildAt(pos - lv.firstVisiblePosition) else null
-        val img = (cell as? LinearLayout)?.getChildAt(0) as? ImageView
-        if (img == null || img.width == 0 || img.height == 0) {
-            // Thumbnail nazar nahi aa raha: halka sa zoom + fade
-            decor.alpha = 0f
-            decor.scaleX = 1.06f
-            decor.scaleY = 1.06f
-            decor.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
-            return
-        }
-        val loc = IntArray(2)
-        img.getLocationInWindow(loc)
-        val w = img.width
-        val h = img.height
-        val ov = makeOverlay(img)
-        decor.addView(ov, FrameLayout.LayoutParams(w, h))
-        val sw = decor.width.toFloat()
-        val sh = decor.height.toFloat()
-        val sc = maxOf(sw / w, sh / h)
-        ov.scaleX = sc
-        ov.scaleY = sc
-        ov.translationX = sw / 2f - w / 2f
-        ov.translationY = sh / 2f - h / 2f
-        ov.animate()
-            .scaleX(1f).scaleY(1f)
-            .translationX(loc[0].toFloat()).translationY(loc[1].toFloat())
-            .alpha(0f)
-            .setDuration(280)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction { decor.removeView(ov) }
-            .start()
-    }
-
-    // Animation ke saath (agar mumkin ho) kaam karo
-    private fun launchWith(cell: View?, action: () -> Unit) {
-        if (busy) return
-        if (standalone || cell == null) action() else expandFrom(cell, action)
-    }
+    // (Video khulne ki alag animation hata di gayi hai)
+    private fun launchWith(cell: View?, action: () -> Unit) = action()
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -555,8 +474,6 @@ class GalleryActivity : Activity() {
         }
         setResult(RESULT_OK, Intent())
         finish()
-        @Suppress("DEPRECATION")
-        overridePendingTransition(0, 0)
     }
 
     private fun playViaService() {
@@ -645,7 +562,6 @@ class GalleryActivity : Activity() {
             val lk = prefs.getString("lastKind", "v")
             if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) {
                 showItems(lf)
-                if (exitOnRoot && !standalone) listV.postDelayed({ playReturnAnim() }, 140)
             }
         }
     }
