@@ -28,14 +28,16 @@ class EntryActivity : Activity() {
         finish()
     }
 
-    private fun bringAppToFront(): Boolean = try {
-        val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-        val t = am.appTasks.firstOrNull {
-            it.taskInfo.baseActivity?.className == MainActivity::class.java.name
-        } ?: return false
-        t.moveToFront()
-        true
-    } catch (_: Exception) {
-        false
+    private fun bringAppToFront(): Boolean {
+        return try {
+            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            val t = am.appTasks.firstOrNull {
+                it.taskInfo.baseActivity?.className == MainActivity::class.java.name
+            } ?: return false
+            t.moveToFront()
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 }
