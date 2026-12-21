@@ -509,6 +509,18 @@ class MainActivity : Activity() {
         return vs != null && vs.width > 0 && vs.height > 0
     }
 
+    private var galleryAfterPip = false   // back se popup bana to gallery bhi samne aaye
+
+    // Gallery alag task mein kholo (jis folder se video chalayi thi), popup uske oopar chalta rahe
+    private fun openGalleryStandalone() {
+        startActivity(
+            Intent(this, GalleryActivity::class.java)
+                .putExtra("kind", lastKind())
+                .putExtra("standalone", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
     private val actMin = "com.example.vplayer.PIP_MINIMIZE"
     private var minimized = false
     private var pipRecv: BroadcastReceiver? = null
@@ -592,6 +604,10 @@ class MainActivity : Activity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         PipState.active = isInPictureInPictureMode
         if (isInPictureInPictureMode) regPipRecv() else unregPipRecv()
+        if (isInPictureInPictureMode && galleryAfterPip) {
+            galleryAfterPip = false
+            openGalleryStandalone()
+        }
         // Popup mein player ke buttons nahi dikhane
         playerView.useController = !isInPictureInPictureMode
         if (isInPictureInPictureMode) hud.visibility = View.GONE
@@ -603,7 +619,11 @@ class MainActivity : Activity() {
     //  2 = background mein chalti rahe aur gallery khule (doosri file chun sakte hain)
     private fun handleBack() {
         val m = backMode()
-        if (m == 1 && enterPip()) return
+        if (m == 1) {
+            galleryAfterPip = true
+            if (enterPip()) return
+            galleryAfterPip = false
+        }
         if (m == 0) controller?.pause()
         if (external) {
             finish()
