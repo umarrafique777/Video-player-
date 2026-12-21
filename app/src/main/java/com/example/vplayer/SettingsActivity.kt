@@ -17,15 +17,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
 
-// Phone jaisi Settings: gol kinaron wale cards, rangeen icon, aur ON/OFF switch (neele).
-// "Interface" ka alag safha hai (page = "interface"): theme, button ka rang, button ki shakal, grid.
 class SettingsActivity : Activity() {
 
     private lateinit var box: LinearLayout
     private var page: String? = null
     private var sigAtStart = ""
-    private val prefs by lazy { getSharedPreferences("vp", Context.MODE_PRIVATE) }
+    private var backCb: OnBackInvokedCallback? = null
+    private val prefs by lazy { getSharedPreferences(AppKeys.PREFS_MAIN, Context.MODE_PRIVATE) }
 
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -38,34 +38,34 @@ class SettingsActivity : Activity() {
         Th.applyBars(this)
         applyRotation(this)
         applyBrightness(this)
+        backCb = installBack(this) { finish() }
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(Th.bg(this))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Th.bg(this@SettingsActivity))
+        }
 
-        val bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(6), dp(8), dp(16), dp(8))
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(8), dp(16), dp(8))
+        }
         bar.addView(TextView(this).apply {
-            text = "‹"
-            textSize = 34f
-            setTextColor(accent)
+            text = "‹"; textSize = 34f; setTextColor(accent)
             setPadding(dp(14), 0, dp(14), dp(4))
             setOnClickListener { finish() }
         })
         bar.addView(TextView(this).apply {
             text = t(if (page == "interface") "interface" else "settings")
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Th.fg(context))
+            textSize = 24f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Th.fg(context))
         })
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
 
         val sv = ScrollView(this)
-        box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(14), 0, dp(14), dp(30))
+        box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(14), dp(30))
+        }
         sv.addView(box, LinearLayout.LayoutParams(-1, -2))
         root.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -75,8 +75,13 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // Interface page par theme/rang badla ho to peeche wali Settings bhi naye rang mein aaye
         if (Th.sig(this) != sigAtStart) recreate()
+    }
+
+    override fun onDestroy() {
+        uninstallBack(this, backCb)
+        backCb = null
+        super.onDestroy()
     }
 
     private fun build() {
@@ -84,7 +89,6 @@ class SettingsActivity : Activity() {
         if (page == "interface") buildInterface() else buildMain()
     }
 
-    // ---------------- Main Settings ----------------
     private fun buildMain() {
         val lang = prefs.getString("lang", "en")
         var c = card()
@@ -137,7 +141,6 @@ class SettingsActivity : Activity() {
         }
     }
 
-    // ---------------- Interface page ----------------
     private fun buildInterface() {
         var c = card()
         val theme = prefs.getInt("theme", 0)
@@ -176,92 +179,68 @@ class SettingsActivity : Activity() {
         }
     }
 
-    // ---------------- Chhote banane wale hisse ----------------
-
     private fun heading(key: String) {
         box.addView(TextView(this).apply {
-            text = t(key)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(accent)
-            setPadding(dp(10), dp(20), dp(10), 0)
+            text = t(key); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(accent); setPadding(dp(10), dp(20), dp(10), 0)
         })
     }
 
-    // Gol kinaron wala dabba jis mein qatarain rakhi jati hain
-    private fun card(): LinearLayout {
-        val c = LinearLayout(this)
-        c.orientation = LinearLayout.VERTICAL
-        val bg = GradientDrawable()
-        bg.setColor(Th.card(this))
-        bg.cornerRadius = dp(18).toFloat()
-        c.background = bg
-        box.addView(c, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        return c
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(Th.card(this@SettingsActivity))
+            cornerRadius = dp(18).toFloat()
+        }
+        box.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
     private fun chevron(): View = TextView(this).apply {
-        text = "›"
-        textSize = 26f
-        setTextColor(Th.sub(context))
+        text = "›"; textSize = 26f; setTextColor(Th.sub(context))
     }
 
-    // Aik qatar: rangeen gol icon, title, neeche chhota likha, aur dayen taraf switch / nishan
     private fun item(card: LinearLayout, emoji: String, title: String, sub: String?, subCol: Int?, right: View?, click: () -> Unit) {
         if (card.childCount > 0) {
-            val line = View(this)
-            line.setBackgroundColor(if (Th.isDark(this)) 0x22FFFFFF else 0x14000000)
-            card.addView(line, LinearLayout.LayoutParams(-1, dp(1)).apply { leftMargin = dp(68) })
+            card.addView(View(this).apply {
+                setBackgroundColor(if (Th.isDark(this@SettingsActivity)) 0x22FFFFFF else 0x14000000)
+            }, LinearLayout.LayoutParams(-1, dp(1)).apply { leftMargin = dp(68) })
         }
-        val r = LinearLayout(this)
-        r.orientation = LinearLayout.HORIZONTAL
-        r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(14), dp(12), dp(16), dp(12))
-        r.background = RippleDrawable(ColorStateList.valueOf(0x33808080), null, ColorDrawable(Color.WHITE))
-        r.isClickable = true
-        r.setOnClickListener { click() }
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(12), dp(16), dp(12))
+            background = RippleDrawable(ColorStateList.valueOf(0x33808080), null, ColorDrawable(Color.WHITE))
+            isClickable = true; setOnClickListener { click() }
+        }
+        r.addView(TextView(this).apply {
+            text = emoji; textSize = 18f; gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(14) })
 
-        val ic = TextView(this)
-        ic.text = emoji
-        ic.textSize = 18f
-        ic.gravity = Gravity.CENTER
-        val circ = GradientDrawable()
-        circ.shape = GradientDrawable.OVAL
-        circ.setColor(Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent)))
-        ic.background = circ
-        r.addView(ic, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(14) })
-
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.addView(TextView(this).apply {
-            text = title
-            textSize = 16f
-            setTextColor(Th.fg(context))
-        })
-        if (sub != null) col.addView(TextView(this).apply {
-            text = sub
-            textSize = 13f
-            setTextColor(subCol ?: Th.sub(context))
-            setPadding(0, dp(2), 0, 0)
-        })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@SettingsActivity).apply { text = title; textSize = 16f; setTextColor(Th.fg(context)) })
+            if (sub != null) addView(TextView(this@SettingsActivity).apply {
+                text = sub; textSize = 13f; setTextColor(subCol ?: Th.sub(context)); setPadding(0, dp(2), 0, 0)
+            })
+        }
         r.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         if (right != null) r.addView(right)
         card.addView(r, LinearLayout.LayoutParams(-1, -2))
     }
 
-    // ON/OFF switch (neela)
     private fun switchItem(card: LinearLayout, emoji: String, title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-        val sw = Switch(this)
-        sw.isChecked = checked
-        sw.isClickable = false
-        sw.isFocusable = false
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        val a = accent
-        sw.thumbTintList = ColorStateList(states, intArrayOf(a, 0xFFBDBDBD.toInt()))
-        sw.trackTintList = ColorStateList(
-            states,
-            intArrayOf(Color.argb(0x88, Color.red(a), Color.green(a), Color.blue(a)), 0x55888888)
-        )
+        val sw = Switch(this).apply {
+            isChecked = checked; isClickable = false; isFocusable = false
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            val a = accent
+            thumbTintList = ColorStateList(states, intArrayOf(a, 0xFFBDBDBD.toInt()))
+            trackTintList = ColorStateList(
+                states, intArrayOf(Color.argb(0x88, Color.red(a), Color.green(a), Color.blue(a)), 0x55888888)
+            )
+        }
         item(card, emoji, title, sub, null, sw) {
             sw.isChecked = !sw.isChecked
             onChange(sw.isChecked)
@@ -275,7 +254,6 @@ class SettingsActivity : Activity() {
                 d.dismiss()
                 onPick(which)
                 build()
-            }
-            .show()
+            }.show()
     }
 }
