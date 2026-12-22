@@ -48,7 +48,8 @@ private class Item(val id: Long, val name: String, val bucket: String, val dur: 
 
 private class Row(
     val title: String, val sub: String, val thumb: Uri?, val aud: Boolean,
-    val item: Item? = null, val bucket: String? = null, val pl: String? = null, val idx: Int = -1
+    val item: Item? = null, val bucket: String? = null, val isAllVideos: Boolean = false,
+    val pl: String? = null, val idx: Int = -1
 )
 
 class GalleryActivity : Activity() {
@@ -56,6 +57,7 @@ class GalleryActivity : Activity() {
     private val all = ArrayList<Item>()
     private val rows = ArrayList<Row>()
     private var current: String? = null
+    private var showingAllVideos = false
     private var isAudio = false
     private var plMode = false
     private var plOpen: String? = null
@@ -154,6 +156,7 @@ class GalleryActivity : Activity() {
         val base = when {
             plMode && plOpen != null -> plOpen!!
             plMode -> t("playlists_title")
+            showingAllVideos -> t("all_videos")
             current != null -> current!!
             isAudio -> t("audio_title")
             else -> t("video_gallery")
@@ -183,9 +186,14 @@ class GalleryActivity : Activity() {
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (exitOnRoot || standalone) {
-            top.addView(iconBtn("🎬", 22f) {
-                if (standalone) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                else setResult(RESULT_CANCELED)
+            top.addView(iconBtn("🎬", 24f) {
+                if (standalone) {
+                    startActivity(Intent(this, MainActivity::class.java).putExtra("fromHolder", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                } else {
+                    PlaylistHolder.uris = emptyList()
+                    PlaylistHolder.names = emptyList()
+                    setResult(RESULT_OK, Intent().putExtra("resumeSaved", true))
+                }
                 finish()
             })
         }
@@ -250,7 +258,7 @@ class GalleryActivity : Activity() {
         setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { action() }
     }
 
-    private fun isRootLevel(): Boolean = if (plMode) plOpen == null else current == null
+    private fun isRootLevel(): Boolean = if (plMode) plOpen == null else (current == null && !showingAllVideos)
 
     private fun refreshHeader() {
         val title = titleNow()
@@ -276,7 +284,7 @@ class GalleryActivity : Activity() {
     private fun openAppSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 
     private fun switchKind(audio: Boolean) {
-        saveScroll(); plMode = false; plOpen = null
+        saveScroll(); plMode = false; plOpen = null; showingAllVideos = false
         prefs.edit().putString("gkind", if (audio) "a" else "v").apply()
         if (isAudio == audio && loaded) { showFolders(); return }
         isAudio = audio; loaded = false; current = null; all.clear(); rows.clear()
@@ -341,14 +349,13 @@ class GalleryActivity : Activity() {
         } catch (_: Exception) {}
         if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
         showFolders()
-        if (pickFor == null) {
-            val lf = prefs.getString("lastFolder", null)
-            val lk = prefs.getString("lastKind", "v")
-            if (lf != null && lk == (if (isAudio) "a" else "v") && all.any { it.bucket == lf }) showItems(lf)
-        }
     }
 
-    private fun scrollKey(): String = if (plMode) "p|" + (plOpen ?: "\u0000root") else (if (isAudio) "a|" else "v|") + (current ?: "\u0000root")
+    private fun scrollKey(): String = when {
+        plMode -> "p|" + (plOpen ?: "\u0000root")
+        showingAllVideos -> (if (isAudio) "a|" else "v|") + "\u0000all"
+        else -> (if (isAudio) "a|" else "v|") + (current ?: "\u0000root")
+    }
 
     private fun saveScroll() {
         if (rows.isEmpty() || (!plMode && !loaded)) return
@@ -372,7 +379,15 @@ class GalleryActivity : Activity() {
     }
 
     private fun showFolders() {
-        current = null; rows.clear()
+        current = null; showingAllVideos = false; rows.clear()
+        if (!isAudio && all.isNotEmpty()) {
+            var sub = "${all.size} " + t("video_unit")
+            if (pickFor != null) {
+                val pc = all.count { picked.containsKey(uriOf(it)) }
+                if (pc > 0) sub += "   ✅ $pc"
+            }
+            rows.add(Row("🎬 ${t("all_videos")}", sub, ContentUris.withAppendedId(baseUri(), all[0].id), false, isAllVideos = true))
+        }
         for ((b, l) in all.groupBy { it.bucket }.toSortedMap(String.CASE_INSENSITIVE_ORDER)) {
             var sub = "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit")
             if (pickFor != null) { val pc = l.count { picked.containsKey(uriOf(it)) }; if (pc > 0) sub += "   ✅ $pc" }
@@ -382,8 +397,19 @@ class GalleryActivity : Activity() {
         rowAdapter.notifyDataSetChanged(); restoreScroll()
     }
 
+    private fun showAllVideos() {
+        current = null; showingAllVideos = true; rows.clear()
+        for (v in all) {
+            val u = ContentUris.withAppendedId(baseUri(), v.id)
+            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
+            rows.add(Row(mark + v.name, fmt(v.dur), u, isAudio, item = v))
+        }
+        refreshHeader(); buildActions(); if (pickFor != null) updatePickBar()
+        rowAdapter.notifyDataSetChanged(); restoreScroll()
+    }
+
     private fun showItems(bucket: String) {
-        current = bucket; rows.clear()
+        current = bucket; showingAllVideos = false; rows.clear()
         for (v in all.filter { it.bucket == bucket }) {
             val u = ContentUris.withAppendedId(baseUri(), v.id)
             val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
@@ -477,7 +503,7 @@ class GalleryActivity : Activity() {
         pickBar.removeAllViews()
         pickBar.addView(mkBtn(this, "🖼 " + t("gallery"), true) { switchKind(false) })
         pickBar.addView(mkBtn(this, "🎵 " + t("audio"), true) { switchKind(true) })
-        if (current != null) pickBar.addView(mkBtn(this, "☑ " + t("all"), true) { pickAll() })
+        if (current != null || showingAllVideos) pickBar.addView(mkBtn(this, "☑ " + t("all"), true) { pickAll() })
         pickBar.addView(mkBtn(this, "✔ ${t("done")} (${picked.size})", true) { finishPick(true) })
         pickBar.addView(mkBtn(this, "✖", true) { finishPick(false) })
     }
@@ -485,13 +511,16 @@ class GalleryActivity : Activity() {
     private fun togglePick(item: Item) {
         val u = uriOf(item)
         if (picked.containsKey(u)) picked.remove(u) else picked[u] = PEntry(u, item.name.substringBeforeLast('.'), isAudio)
-        saveScroll(); current?.let { showItems(it) }
+        saveScroll()
+        if (showingAllVideos) showAllVideos() else current?.let { showItems(it) }
     }
 
     private fun pickAll() {
-        val c = current ?: return; val list = all.filter { it.bucket == c }; val allPicked = list.all { picked.containsKey(uriOf(it)) }
+        val list = if (showingAllVideos) all else all.filter { it.bucket == (current ?: return) }
+        val allPicked = list.all { picked.containsKey(uriOf(it)) }
         for (it in list) { val u = uriOf(it); if (allPicked) picked.remove(u) else if (!picked.containsKey(u)) picked[u] = PEntry(u, it.name.substringBeforeLast('.'), isAudio) }
-        saveScroll(); showItems(c)
+        saveScroll()
+        if (showingAllVideos) showAllVideos() else current?.let { showItems(it) }
     }
 
     private fun finishPick(save: Boolean) {
@@ -503,15 +532,16 @@ class GalleryActivity : Activity() {
 
     private fun onRow(r: Row, cell: View? = null) {
         saveScroll()
+        if (r.isAllVideos) { showAllVideos(); return }
         r.bucket?.let { showItems(it); return }
         r.pl?.let { p -> if (r.idx < 0) showPlaylistItems(p) else playPlaylist(p, r.idx); return }
         val item = r.item ?: return
         if (pickFor != null) { togglePick(item); return }
-        val cur = current; val list = all.filter { it.bucket == cur }
+        val list = if (showingAllVideos) all else all.filter { it.bucket == current }
         PlaylistHolder.uris = list.map { ContentUris.withAppendedId(baseUri(), it.id).toString() }
         PlaylistHolder.names = list.map { it.name.substringBeforeLast('.') }
         PlaylistHolder.index = list.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-        prefs.edit().putString("lastFolder", cur).putString("lastKind", if (isAudio) "a" else "v").putBoolean("resumePl", false).putLong("lastItemId", item.id).apply()
+        prefs.edit().putString("lastFolder", current).putString("lastKind", if (isAudio) "a" else "v").putBoolean("resumePl", false).putLong("lastItemId", item.id).apply()
         deliver()
     }
 
@@ -526,9 +556,12 @@ class GalleryActivity : Activity() {
     }
 
     private fun handleBack() {
-        if (pickFor != null) { if (current != null) { saveScroll(); showFolders() } else finishPick(false); return }
+        if (pickFor != null) {
+            if (current != null || showingAllVideos) { saveScroll(); showFolders() } else finishPick(false)
+            return
+        }
         if (plMode) { if (plOpen != null) { saveScroll(); showPlaylistList(); return } }
-        else if (current != null) { saveScroll(); showFolders(); return }
+        else if (current != null || showingAllVideos) { saveScroll(); showFolders(); return }
         if (exitOnRoot) moveTaskToBack(true) else { setResult(RESULT_CANCELED); finish() }
     }
 
