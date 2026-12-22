@@ -87,11 +87,12 @@ fun mkBtn(ctx: Context, label: String, weighted: Boolean = false, action: () -> 
     val b = Button(ctx)
     b.text = label
     b.setAllCaps(false)
-    b.textSize = 11.5f
+    b.typeface = Typeface.DEFAULT_BOLD
+    b.textSize = 13.5f
     b.setTextColor(Color.WHITE)
     b.maxLines = 1
     b.minWidth = 0; b.minimumWidth = 0; b.minHeight = 0; b.minimumHeight = 0
-    b.setPadding(dp(10), dp(6), dp(10), dp(6))
+    b.setPadding(dp(10), dp(8), dp(10), dp(8))
     b.stateListAnimator = null
     val ac = Th.accent(ctx)
     val bg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(ac, Th.darken(ac, 0.78f)))
@@ -109,19 +110,19 @@ fun barBtn(ctx: Context, icon: String, label: String, action: () -> Unit): Butto
     fun dp(v: Int) = (v * d).toInt()
     val b = Button(ctx)
     val sp = SpannableString("$icon $label")
-    sp.setSpan(RelativeSizeSpan(0.8f), 0, icon.length, 0)
+    sp.setSpan(RelativeSizeSpan(0.95f), 0, icon.length, 0)
     b.text = sp
     b.setAllCaps(false)
     b.typeface = Typeface.DEFAULT_BOLD
     b.setTextColor(Color.WHITE)
     b.maxLines = 1
     b.minWidth = 0; b.minimumWidth = 0; b.minHeight = 0; b.minimumHeight = 0
-    b.setPadding(dp(4), dp(13), dp(4), dp(13))
+    b.setPadding(dp(4), dp(15), dp(4), dp(15))
     b.stateListAnimator = null
     if (Build.VERSION.SDK_INT >= 26) {
-        b.setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, TypedValue.COMPLEX_UNIT_SP)
+        b.setAutoSizeTextTypeUniformWithConfiguration(14, 19, 1, TypedValue.COMPLEX_UNIT_SP)
     } else {
-        b.textSize = 13f
+        b.textSize = 15.5f
     }
     val ac = Th.accent(ctx)
     val bg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(ac, Th.darken(ac, 0.78f)))
@@ -176,7 +177,6 @@ fun applyBrightness(act: Activity) {
     act.window.attributes = lp
 }
 
-// سیٹنگز کا واحد راستہ: ڈائیلاگ ختم، سیدھا SettingsActivity
 fun showSettingsDialog(act: Activity, onChanged: (String) -> Unit = {}) {
     act.startActivity(Intent(act, SettingsActivity::class.java))
     onChanged("settings")
