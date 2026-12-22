@@ -663,6 +663,8 @@ class MainActivity : Activity() {
             else if (resumeOnStart) {
                 resumeOnStart = false
                 if (c.mediaItemCount == 0 && !restorePlayback(this, c, autoPlay = true)) openGallery(lastKind(), true)
+            } else if (c.mediaItemCount == 0) {
+                restorePlayback(this, c, autoPlay = false)
             }
         }, { r -> main.post(r) })
     }
@@ -836,7 +838,17 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 101 && resultCode == RESULT_OK) {
             external = false
-            if (controller != null) playFromHolder() else pendingHolder = true
+            val resumeSaved = data?.getBooleanExtra("resumeSaved", false) == true
+            val c = controller
+            if (resumeSaved) {
+                if (c != null) {
+                    if (c.mediaItemCount == 0) restorePlayback(this, c, autoPlay = true) else c.play()
+                } else {
+                    resumeOnStart = true
+                }
+                return
+            }
+            if (c != null) playFromHolder() else pendingHolder = true
         }
     }
 
@@ -925,7 +937,11 @@ class MainActivity : Activity() {
 
     private fun playFromHolder() {
         val c = controller ?: return
-        val u = PlaylistHolder.uris; if (u.isEmpty()) return
+        val u = PlaylistHolder.uris
+        if (u.isEmpty()) {
+            if (c.mediaItemCount == 0) restorePlayback(this, c, autoPlay = true) else c.play()
+            return
+        }
         cancelNextDelay(); resetZoom(); askNotif()
         val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
         val idx = PlaylistHolder.index.coerceIn(0, items.size - 1)
