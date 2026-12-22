@@ -41,14 +41,14 @@ fun savePlayback(ctx: Context, p: Player) {
         .apply()
 }
 
-fun restorePlayback(ctx: Context, p: Player): Boolean {
+fun restorePlayback(ctx: Context, p: Player, autoPlay: Boolean = true): Boolean {
     val sp = ctx.getSharedPreferences(AppKeys.PREFS_MAIN, Context.MODE_PRIVATE)
     val saved = sp.getString("uris", null)
     if (saved.isNullOrEmpty()) return false
     val u = saved.split("\n")
     val n = (sp.getString("names", "") ?: "").split("\n")
     val savedIdx = sp.getInt("idx", 0)
-    val pos = sp.getLong("pos", 0L)
+    val savedPos = sp.getLong("pos", 0L)
     val items = ArrayList<MediaItem>()
     var newIdx = 0
     for (i in u.indices) {
@@ -57,10 +57,12 @@ fun restorePlayback(ctx: Context, p: Player): Boolean {
         items.add(makeItem(u[i], n.getOrNull(i)))
     }
     if (items.isEmpty()) return false
+    val uriStr = items[newIdx].localConfiguration?.uri?.toString().orEmpty()
+    val pos = maxOf(savedPos, getVideoPos(ctx, uriStr))
     return try {
         p.setMediaItems(items, newIdx, pos)
         p.prepare()
-        p.play()
+        if (autoPlay) p.play()
         true
     } catch (_: Exception) {
         false
@@ -73,7 +75,6 @@ fun getVideoPos(ctx: Context, uri: String): Long =
 fun putVideoPos(ctx: Context, uri: String, pos: Long) {
     val sp = ctx.getSharedPreferences(AppKeys.PREFS_POS, Context.MODE_PRIVATE)
     val ed = sp.edit()
-    // clear() کے بجائے سب سے پرانی entries کاٹیں تاکہ ڈیٹا ضائع نہ ہو
     if (sp.all.size > 500) {
         val keys = sp.all.keys.take(sp.all.size - 400)
         for (k in keys) ed.remove(k)
