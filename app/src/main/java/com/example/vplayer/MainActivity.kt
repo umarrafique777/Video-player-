@@ -12,6 +12,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -37,6 +38,7 @@ import android.util.Rational
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -80,8 +82,14 @@ class MainActivity : Activity() {
     private lateinit var favBtn: TextView
     private lateinit var topIcons: LinearLayout
     private lateinit var topFav: TextView
+    private lateinit var lockBtn: TextView
+    private lateinit var rotBtn: TextView
+    private lateinit var unlockOverlayBtn: TextView
     private var swipeY = 0f
     private var reelBusy = false
+    private var screenLocked = false
+    private var zoomScale = 1f
+    private var nextDelayPending = false
     private val favName = "⭐ Favorites"
 
     private var mode = 0
@@ -90,6 +98,14 @@ class MainActivity : Activity() {
     private var fast = false
     private var resizeIdx = 0
     private val hideHud = Runnable { hud.visibility = View.GONE }
+    private val nextDelayRun = Runnable {
+        nextDelayPending = false
+        val c = controller ?: return@Runnable
+        if (c.hasNextMediaItem()) {
+            c.seekToNextMediaItem()
+            c.play()
+        }
+    }
 
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -128,11 +144,31 @@ class MainActivity : Activity() {
         })
 
         topIcons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
+        lockBtn = topIconBtn("🔓") { toggleScreenLock(true) }
+        rotBtn = topIconBtn("🔄") { toggleManualRotation() }
         topFav = topIconBtn("🤍") { toggleFav() }
+        topIcons.addView(lockBtn)
+        topIcons.addView(rotBtn)
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("ℹ️") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
             setMargins(0, dp(6), dp(6), 0)
+        })
+
+        unlockOverlayBtn = TextView(this).apply {
+            text = "🔒"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x99000000.toInt())
+            }
+            visibility = View.GONE
+            setOnClickListener { toggleScreenLock(false) }
+        }
+        root.addView(unlockOverlayBtn, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(14)
         })
 
         resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
@@ -157,6 +193,10 @@ class MainActivity : Activity() {
         applyResize()
         if (!inside) aspectBtn.visibility = if (playerView.isControllerFullyVisible) View.VISIBLE else View.GONE
         playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            if (screenLocked) {
+                playerView.hideController()
+                return@ControllerVisibilityListener
+            }
             if (!inside) aspectBtn.visibility = if (v == View.VISIBLE) View.VISIBLE else View.GONE
             topIcons.visibility = if (v == View.VISIBLE && !isPipNow()) View.VISIBLE else View.GONE
         })
@@ -183,7 +223,51 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun toggleScreenLock(lock: Boolean) {
+        screenLocked = lock
+        if (lock) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            playerView.hideController()
+            topIcons.visibility = View.GONE
+            reelCol.visibility = View.GONE
+            unlockOverlayBtn.visibility = View.VISIBLE
+            show(t("locked"))
+        } else {
+            unlockOverlayBtn.visibility = View.GONE
+            applyRotation(this)
+            playerView.showController()
+            topIcons.visibility = if (!isPipNow()) View.VISIBLE else View.GONE
+            applyReel()
+            show(t("unlocked"))
+        }
+    }
+
+    private fun toggleManualRotation() {
+        val cur = prefs.getInt("rot", 0)
+        val next = if (cur == 2) 1 else 2
+        prefs.edit().putInt("rot", next).apply()
+        applyRotation(this)
+        show(t(if (next == 2) "rot_landscape" else "rot_portrait"))
+    }
+
+    private fun applyZoom() {
+        val frame = findV("exo_content_frame") ?: return
+        frame.scaleX = zoomScale
+        frame.scaleY = zoomScale
+    }
+
+    private fun resetZoom() {
+        zoomScale = 1f
+        applyZoom()
+    }
+
+    private fun cancelNextDelay() {
+        nextDelayPending = false
+        main.removeCallbacks(nextDelayRun)
+    }
+
     override fun onDestroy() {
+        cancelNextDelay()
         main.removeCallbacksAndMessages(null)
         uninstallBack(this, backCb)
         backCb = null
@@ -195,7 +279,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         applyBrightness(this)
-        applyRotation(this)
+        if (screenLocked) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED else applyRotation(this)
         applyReel()
     }
 
@@ -215,7 +299,7 @@ class MainActivity : Activity() {
         playerView.setShowRewindButton(!r)
         playerView.setShowFastForwardButton(!r)
         val pip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
-        reelCol.visibility = if (r && !pip) View.VISIBLE else View.GONE
+        reelCol.visibility = if (r && !pip && !screenLocked) View.VISIBLE else View.GONE
         topFav.visibility = if (r) View.GONE else View.VISIBLE
         refreshFav()
     }
@@ -364,6 +448,7 @@ class MainActivity : Activity() {
     }
 
     private fun reelStep(next: Boolean) {
+        cancelNextDelay()
         val c = controller ?: return
         if (next) {
             if (c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekTo(0, 0L)
@@ -453,6 +538,7 @@ class MainActivity : Activity() {
                 if (vs != null && hasSize) frame.setAspectRatio(vs.width * vs.pixelWidthHeightRatio / vs.height)
             }
         }
+        applyZoom()
     }
 
     private fun applyResize() {
@@ -475,6 +561,7 @@ class MainActivity : Activity() {
     }
 
     private fun cycleAspect() {
+        resetZoom()
         resizeIdx = (resizeIdx + 1) % aspectNames().size
         prefs.edit().putInt("resize", resizeIdx).apply()
         applyResize(); showAspectHud()
@@ -483,7 +570,7 @@ class MainActivity : Activity() {
     private fun showAspectMenu() {
         AlertDialog.Builder(this).setTitle(if (isUr()) "اسکرین کا سائز" else "Aspect ratio")
             .setSingleChoiceItems(aspectNames(), resizeIdx) { d, which ->
-                d.dismiss(); resizeIdx = which; prefs.edit().putInt("resize", resizeIdx).apply()
+                d.dismiss(); resetZoom(); resizeIdx = which; prefs.edit().putInt("resize", resizeIdx).apply()
                 applyResize(); showAspectHud()
             }.show()
     }
@@ -544,8 +631,26 @@ class MainActivity : Activity() {
             controller = c
             playerView.player = c
             val l = object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) { keepOn(isPlaying); updatePipParams() }
-                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) { refreshFav() }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    keepOn(isPlaying)
+                    updatePipParams()
+                    if (isPlaying) cancelNextDelay()
+                }
+                override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                    cancelNextDelay()
+                    resetZoom()
+                    refreshFav()
+                }
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) {
+                        val endMode = prefs.getInt("end", 0)
+                        if (endMode == 0 && c.hasNextMediaItem() && !nextDelayPending) {
+                            nextDelayPending = true
+                            show("⏳ ${t("next_in")} 1.2s")
+                            main.postDelayed(nextDelayRun, 1200L)
+                        }
+                    }
+                }
                 override fun onVideoSizeChanged(videoSize: VideoSize) { applyForced(); playerView.post { applyForced() } }
                 override fun onRenderedFirstFrame() { applyForced() }
             }
@@ -557,12 +662,14 @@ class MainActivity : Activity() {
             else if (p != null) { playExternal(p); pendingUri = null }
             else if (resumeOnStart) {
                 resumeOnStart = false
-                if (c.mediaItemCount == 0 && !restorePlayback(this, c)) openGallery(lastKind(), true)
+                if (c.mediaItemCount == 0 && !restorePlayback(this, c, autoPlay = true)) openGallery(lastKind(), true)
             }
         }, { r -> main.post(r) })
     }
 
     override fun onStop() {
+        cancelNextDelay()
+        controller?.let { savePlayback(this, it) }
         val inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
         if (inPip) {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
@@ -700,19 +807,20 @@ class MainActivity : Activity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (backMode() == 1) enterPip()
+        if (!screenLocked && backMode() == 1) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         PipState.active = isInPictureInPictureMode
         if (isInPictureInPictureMode) regPipRecv() else unregPipRecv()
-        playerView.useController = !isInPictureInPictureMode
-        reelCol.visibility = if (reel() && !isInPictureInPictureMode) View.VISIBLE else View.GONE
-        if (isInPictureInPictureMode) { topIcons.visibility = View.GONE; hud.visibility = View.GONE }
+        playerView.useController = !isInPictureInPictureMode && !screenLocked
+        reelCol.visibility = if (reel() && !isInPictureInPictureMode && !screenLocked) View.VISIBLE else View.GONE
+        if (isInPictureInPictureMode) { topIcons.visibility = View.GONE; hud.visibility = View.GONE; unlockOverlayBtn.visibility = View.GONE }
     }
 
     private fun handleBack() {
+        if (screenLocked) return
         val m = backMode()
         if (m == 1 && enterPip()) { openGalleryStandalone(); return }
         if (m == 0) controller?.pause()
@@ -733,10 +841,13 @@ class MainActivity : Activity() {
     }
 
     private fun play(uri: Uri) {
-        askNotif()
+        cancelNextDelay(); resetZoom(); askNotif()
         prefs.edit().putBoolean("resumePl", false).apply()
         val start = getVideoPos(this, uri.toString())
-        controller?.run { setMediaItem(makeItem(uri.toString(), null), start); prepare(); play() }
+        controller?.run {
+            setMediaItem(makeItem(uri.toString(), null), start); prepare(); play()
+            savePlayback(this@MainActivity, this)
+        }
     }
 
     private class Sib(val uris: List<String>, val names: List<String>, val index: Int)
@@ -745,11 +856,12 @@ class MainActivity : Activity() {
         val sib = try { findSiblings(uri) } catch (_: Exception) { null }
         if (sib == null || sib.uris.size < 2) { play(uri); return }
         val c = controller ?: return
-        askNotif()
+        cancelNextDelay(); resetZoom(); askNotif()
         prefs.edit().putBoolean("resumePl", false).apply()
         val items = sib.uris.mapIndexed { i, s -> makeItem(s, sib.names.getOrNull(i)) }
         c.setMediaItems(items, sib.index, getVideoPos(this, sib.uris[sib.index]))
         c.prepare(); c.play()
+        savePlayback(this, c)
     }
 
     private fun findSiblings(u: Uri): Sib? {
@@ -814,11 +926,12 @@ class MainActivity : Activity() {
     private fun playFromHolder() {
         val c = controller ?: return
         val u = PlaylistHolder.uris; if (u.isEmpty()) return
-        askNotif()
+        cancelNextDelay(); resetZoom(); askNotif()
         val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
         val idx = PlaylistHolder.index.coerceIn(0, items.size - 1)
         c.setMediaItems(items, idx, getVideoPos(this, u[idx]))
         c.prepare(); c.play()
+        savePlayback(this, c)
         PlaylistHolder.uris = emptyList(); PlaylistHolder.names = emptyList()
     }
 
@@ -828,29 +941,46 @@ class MainActivity : Activity() {
     }
 
     private fun setupGestures() {
+        val scaleDet = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (screenLocked) return false
+                zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 4f)
+                applyZoom()
+                show("${(zoomScale * 100).toInt()}%")
+                return true
+            }
+        })
         val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
-                if (reelBusy) return false
+                if (screenLocked || reelBusy) return false
                 mode = 0; seekMs = 0; volAcc = 0f; swipeY = 0f; return true
             }
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (screenLocked) return true
                 if (playerView.isControllerFullyVisible) playerView.hideController() else playerView.showController()
                 return true
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (screenLocked) return true
+                if (zoomScale > 1.05f) {
+                    resetZoom()
+                    show("100%")
+                    return true
+                }
                 val c = controller ?: return true
                 if (c.isPlaying) { c.pause(); playerView.showController() }
                 else { if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition(); c.play() }
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
+                if (screenLocked) return
                 val c = controller ?: return
                 if (!c.isPlaying || reelBusy) return
                 fast = true; c.setPlaybackSpeed(2f)
                 main.removeCallbacks(hideHud); hud.text = "⏩ 2x"; hud.visibility = View.VISIBLE
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-                if (e1 == null || fast || reelBusy) return false
+                if (screenLocked || e1 == null || fast || reelBusy) return false
                 val w = playerView.width.toFloat().coerceAtLeast(1f)
                 val h = playerView.height.toFloat().coerceAtLeast(1f)
                 if (mode == 0) {
@@ -886,8 +1016,15 @@ class MainActivity : Activity() {
             }
         })
         playerView.setOnTouchListener { _, e ->
+            if (screenLocked) {
+                if (e.action == MotionEvent.ACTION_UP) {
+                    unlockOverlayBtn.visibility = if (unlockOverlayBtn.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                }
+                return@setOnTouchListener true
+            }
             if (reelBusy && e.action != MotionEvent.ACTION_UP && e.action != MotionEvent.ACTION_CANCEL) return@setOnTouchListener true
-            det.onTouchEvent(e)
+            scaleDet.onTouchEvent(e)
+            if (!scaleDet.isInProgress) det.onTouchEvent(e)
             if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) {
                 if (fast) { controller?.setPlaybackSpeed(1f); fast = false; hud.visibility = View.GONE }
                 if (mode == 3 && seekMs != 0L) {
