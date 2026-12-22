@@ -20,7 +20,7 @@ object Lang {
         "end0" to "Play next automatically", "end1" to "Pause", "end2" to "Repeat same video",
         "language" to "Language", "startup" to "On app start", "start0" to "Open gallery",
         "start1" to "Resume last video", "video_gallery" to "Video Gallery", "audio_title" to "Audio",
-        "video_unit" to "videos", "audio_unit" to "audio files",
+        "video_unit" to "videos", "audio_unit" to "audio files", "all_videos" to "All Videos",
         "perm_needed" to "Permission is needed to show your files.", "open_settings" to "Open settings",
         "nothing" to "Nothing found", "brightness" to "Brightness", "volume" to "Volume",
         "bright_mode" to "Brightness mode", "bright_auto" to "Auto (system)",
@@ -48,7 +48,8 @@ object Lang {
         "add" to "Add", "rename" to "Rename", "delete" to "Delete", "remove" to "Remove",
         "done" to "Done", "all" to "All", "no_pl" to "No playlists yet",
         "empty_pl" to "This playlist is empty", "exists" to "A playlist with this name already exists",
-        "items_unit" to "items", "added" to "added", "sure" to "Are you sure you want to delete"
+        "items_unit" to "items", "added" to "added", "sure" to "Are you sure you want to delete",
+        "locked" to "Screen locked", "unlocked" to "Screen unlocked", "next_in" to "Next video in"
     )
 
     private val ur = mapOf(
@@ -60,7 +61,8 @@ object Lang {
         "end2" to "وہی ویڈیو دوبارہ چلے", "language" to "زبان", "startup" to "ایپ کھولنے پر",
         "start0" to "گیلری کھلے", "start1" to "آخری ویڈیو دوبارہ چلے",
         "video_gallery" to "ویڈیو گیلری", "audio_title" to "آڈیو", "video_unit" to "ویڈیوز",
-        "audio_unit" to "آڈیو فائلیں", "perm_needed" to "آپ کی فائلیں دکھانے کے لیے اجازت درکار ہے۔",
+        "audio_unit" to "آڈیو فائلیں", "all_videos" to "تمام ویڈیوز",
+        "perm_needed" to "آپ کی فائلیں دکھانے کے لیے اجازت درکار ہے۔",
         "open_settings" to "سیٹنگز کھولیں", "nothing" to "کچھ نہیں ملا", "brightness" to "روشنی",
         "volume" to "آواز", "bright_mode" to "روشنی کا انداز", "bright_auto" to "خودکار (سسٹم)",
         "bright_manual" to "دستی (سوائپ)", "back_action" to "پلیئر میں بیک دبانے پر",
@@ -88,7 +90,9 @@ object Lang {
         "delete" to "مٹائیں", "remove" to "ہٹائیں", "done" to "مکمل", "all" to "سب",
         "no_pl" to "ابھی کوئی پلے لسٹ نہیں", "empty_pl" to "یہ پلے لسٹ خالی ہے",
         "exists" to "اس نام کی پلے لسٹ پہلے سے موجود ہے", "items_unit" to "آئٹمز",
-        "added" to "شامل ہو گئے", "sure" to "کیا آپ واقعی مٹانا چاہتے ہیں"
+        "added" to "شامل ہو گئے", "sure" to "کیا آپ واقعی مٹانا چاہتے ہیں",
+        "locked" to "اسکرین لاک ہو گئی", "unlocked" to "اسکرین ان لاک ہو گئی",
+        "next_in" to "اگلی ویڈیو"
     )
 
     fun get(ctx: Context, key: String): String {
@@ -151,9 +155,7 @@ object Playlists {
         val o = JSONObject()
         for ((name, l) in m) {
             val arr = JSONArray()
-            for (e in l) {
-                arr.put(JSONObject().put("u", e.uri).put("n", e.name).put("a", e.aud))
-            }
+            for (e in l) arr.put(JSONObject().put("u", e.uri).put("n", e.name).put("a", e.aud))
             o.put(name, arr)
         }
         val json = o.toString()
@@ -178,9 +180,7 @@ object Playlists {
     }
 
     fun delete(ctx: Context, name: String) {
-        val m = readAll(ctx)
-        m.remove(name)
-        writeAll(ctx, m)
+        val m = readAll(ctx); m.remove(name); writeAll(ctx, m)
     }
 
     fun rename(ctx: Context, old: String, newName: String): Boolean {
@@ -196,25 +196,13 @@ object Playlists {
     }
 
     fun add(ctx: Context, name: String, list: Collection<PEntry>): Int {
-        val m = readAll(ctx)
-        val l = m[name] ?: return 0
-        var n = 0
-        for (e in list) {
-            if (l.none { it.uri == e.uri }) {
-                l.add(e)
-                n++
-            }
-        }
-        writeAll(ctx, m)
-        return n
+        val m = readAll(ctx); val l = m[name] ?: return 0; var n = 0
+        for (e in list) if (l.none { it.uri == e.uri }) { l.add(e); n++ }
+        writeAll(ctx, m); return n
     }
 
     fun removeAt(ctx: Context, name: String, idx: Int) {
-        val m = readAll(ctx)
-        val l = m[name] ?: return
-        if (idx in 0 until l.size) {
-            l.removeAt(idx)
-            writeAll(ctx, m)
-        }
+        val m = readAll(ctx); val l = m[name] ?: return
+        if (idx in 0 until l.size) { l.removeAt(idx); writeAll(ctx, m) }
     }
 }
