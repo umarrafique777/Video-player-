@@ -82,6 +82,11 @@ class GalleryActivity : Activity() {
     private lateinit var pickBar: LinearLayout
 
     private val pool = Executors.newFixedThreadPool(3)
+    private val loader = Executors.newSingleThreadExecutor()
+    private var loadGen = 0
+    private val thumbs = object : android.util.LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8192).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
+    }
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE) }
 
@@ -129,13 +134,15 @@ class GalleryActivity : Activity() {
         iv.tag = key; iv.scaleType = ImageView.ScaleType.CENTER; iv.setBackgroundColor(Th.thumbBg(this))
         if (aud) iv.setImageResource(android.R.drawable.ic_media_play) else iv.setImageBitmap(null)
         if (uri == null || pool.isShutdown) return
+        thumbs.get(key)?.let { iv.scaleType = ImageView.ScaleType.CENTER_CROP; iv.setImageBitmap(it); return }
         try {
             pool.execute {
-                if (isFinishing || isDestroyed || pool.isShutdown) return@execute
+                if (isFinishing || isDestroyed || pool.isShutdown || iv.tag != key) return@execute
                 try {
                     val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(uri, Size(240, 160), null)
                     else if (!aud) MediaStore.Video.Thumbnails.getThumbnail(contentResolver, ContentUris.parseId(uri), MediaStore.Video.Thumbnails.MINI_KIND, null)
                     else null
+                    if (bmp != null) thumbs.put(key, bmp)
                     if (bmp != null) ui.post {
                         if (!isFinishing && !isDestroyed && iv.tag == key) {
                             iv.scaleType = ImageView.ScaleType.CENTER_CROP; iv.setImageBitmap(bmp)
@@ -335,20 +342,32 @@ class GalleryActivity : Activity() {
 
     private fun load() {
         loaded = true; denyBox.visibility = View.GONE; listV.visibility = View.VISIBLE; all.clear()
+        val gen = ++loadGen
+        val audio = isAudio
+        val base = baseUri()
         val bucketCol = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.BUCKET_DISPLAY_NAME else MediaStore.MediaColumns.DATA
-        val durCol = if (isAudio) MediaStore.Audio.Media.DURATION else MediaStore.Video.Media.DURATION
-        val sort = if (isAudio) MediaStore.MediaColumns.DISPLAY_NAME + " ASC" else MediaStore.MediaColumns.DATE_ADDED + " DESC"
-        try {
-            contentResolver.query(baseUri(), arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, bucketCol, durCol), null, null, sort)?.use { c ->
-                while (c.moveToNext()) {
-                    var b = c.getString(2) ?: "Other"
-                    if (Build.VERSION.SDK_INT < 29) b = b.substringBeforeLast('/').substringAfterLast('/')
-                    all.add(Item(c.getLong(0), c.getString(1) ?: "file", b, c.getLong(3)))
+        val durCol = if (audio) MediaStore.Audio.Media.DURATION else MediaStore.Video.Media.DURATION
+        val sort = if (audio) MediaStore.MediaColumns.DISPLAY_NAME + " ASC" else MediaStore.MediaColumns.DATE_ADDED + " DESC"
+        loader.execute {
+            val found = ArrayList<Item>()
+            try {
+                contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, bucketCol, durCol), null, null, sort)?.use { c ->
+                    while (c.moveToNext()) {
+                        var bk = c.getString(2) ?: "Other"
+                        if (Build.VERSION.SDK_INT < 29) bk = bk.substringBeforeLast('/').substringAfterLast('/')
+                        found.add(Item(c.getLong(0), c.getString(1) ?: "file", bk, c.getLong(3)))
+                    }
                 }
+            } catch (_: Exception) {}
+            ui.post {
+                if (gen != loadGen || isFinishing || isDestroyed) return@post
+                all.clear(); all.addAll(found)
+                if (plMode) return@post
+                if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
+                val cur = current
+                if (showingAllVideos) showAllVideos() else if (cur != null) showItems(cur) else showFolders()
             }
-        } catch (_: Exception) {}
-        if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
-        showFolders()
+        }
     }
 
     private fun scrollKey(): String = when {
@@ -573,6 +592,7 @@ class GalleryActivity : Activity() {
         uninstallBack(this, backCb); backCb = null
         svcFuture?.let { MediaController.releaseFuture(it) }; svcFuture = null
         pool.shutdownNow()
+        loader.shutdownNow()
         super.onDestroy()
     }
 }
