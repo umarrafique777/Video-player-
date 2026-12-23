@@ -89,7 +89,6 @@ class MainActivity : Activity() {
     private var reelBusy = false
     private var screenLocked = false
     private var zoomScale = 1f
-    private var nextDelayPending = false
     private val favName = "⭐ Favorites"
 
     private var mode = 0
@@ -98,14 +97,6 @@ class MainActivity : Activity() {
     private var fast = false
     private var resizeIdx = 0
     private val hideHud = Runnable { hud.visibility = View.GONE }
-    private val nextDelayRun = Runnable {
-        nextDelayPending = false
-        val c = controller ?: return@Runnable
-        if (c.hasNextMediaItem()) {
-            c.seekToNextMediaItem()
-            c.play()
-        }
-    }
 
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -261,13 +252,7 @@ class MainActivity : Activity() {
         applyZoom()
     }
 
-    private fun cancelNextDelay() {
-        nextDelayPending = false
-        main.removeCallbacks(nextDelayRun)
-    }
-
     override fun onDestroy() {
-        cancelNextDelay()
         main.removeCallbacksAndMessages(null)
         uninstallBack(this, backCb)
         backCb = null
@@ -448,7 +433,6 @@ class MainActivity : Activity() {
     }
 
     private fun reelStep(next: Boolean) {
-        cancelNextDelay()
         val c = controller ?: return
         if (next) {
             if (c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekTo(0, 0L)
@@ -634,22 +618,15 @@ class MainActivity : Activity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     keepOn(isPlaying)
                     updatePipParams()
-                    if (isPlaying) cancelNextDelay()
                 }
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                    cancelNextDelay()
                     resetZoom()
                     refreshFav()
                 }
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) {
-                        val endMode = prefs.getInt("end", 0)
-                        if (endMode == 0 && c.hasNextMediaItem() && !nextDelayPending) {
-                            nextDelayPending = true
-                            show("⏳ ${t("next_in")} 1.2s")
-                            main.postDelayed(nextDelayRun, 1200L)
-                        }
-                    }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                        prefs.getInt("end", 0) == 0 && c.hasNextMediaItem()
+                    ) show("⏳ ${t("next_in")} 1.2s")
                 }
                 override fun onVideoSizeChanged(videoSize: VideoSize) { applyForced(); playerView.post { applyForced() } }
                 override fun onRenderedFirstFrame() { applyForced() }
@@ -670,7 +647,6 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        cancelNextDelay()
         controller?.let { savePlayback(this, it) }
         val inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
         if (inPip) {
@@ -853,7 +829,7 @@ class MainActivity : Activity() {
     }
 
     private fun play(uri: Uri) {
-        cancelNextDelay(); resetZoom(); askNotif()
+        resetZoom(); askNotif()
         prefs.edit().putBoolean("resumePl", false).apply()
         val start = getVideoPos(this, uri.toString())
         controller?.run {
@@ -868,7 +844,7 @@ class MainActivity : Activity() {
         val sib = try { findSiblings(uri) } catch (_: Exception) { null }
         if (sib == null || sib.uris.size < 2) { play(uri); return }
         val c = controller ?: return
-        cancelNextDelay(); resetZoom(); askNotif()
+        resetZoom(); askNotif()
         prefs.edit().putBoolean("resumePl", false).apply()
         val items = sib.uris.mapIndexed { i, s -> makeItem(s, sib.names.getOrNull(i)) }
         c.setMediaItems(items, sib.index, getVideoPos(this, sib.uris[sib.index]))
@@ -942,7 +918,7 @@ class MainActivity : Activity() {
             if (c.mediaItemCount == 0) restorePlayback(this, c, autoPlay = true) else c.play()
             return
         }
-        cancelNextDelay(); resetZoom(); askNotif()
+        resetZoom(); askNotif()
         val items = u.mapIndexed { i, s -> makeItem(s, PlaylistHolder.names.getOrNull(i)) }
         val idx = PlaylistHolder.index.coerceIn(0, items.size - 1)
         c.setMediaItems(items, idx, getVideoPos(this, u[idx]))
