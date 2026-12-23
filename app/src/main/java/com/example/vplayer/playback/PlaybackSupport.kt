@@ -57,8 +57,7 @@ fun restorePlayback(ctx: Context, p: Player, autoPlay: Boolean = true): Boolean 
         items.add(makeItem(u[i], n.getOrNull(i)))
     }
     if (items.isEmpty()) return false
-    val uriStr = items[newIdx].localConfiguration?.uri?.toString().orEmpty()
-    val pos = maxOf(savedPos, getVideoPos(ctx, uriStr))
+    val pos = savedPos
     return try {
         p.setMediaItems(items, newIdx, pos)
         p.prepare()
@@ -114,6 +113,15 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private val nextRun = Runnable {
+        val p = exo ?: return@Runnable
+        if (!p.hasNextMediaItem()) return@Runnable
+        val done = p.currentMediaItem?.localConfiguration?.uri?.toString()
+        p.seekToNextMediaItem()
+        p.play()
+        done?.let { clearVideoPos(this, it) }
+    }
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "end") applyEnd()
     }
@@ -121,7 +129,7 @@ class PlaybackService : MediaSessionService() {
     private fun applyEnd() {
         val p = exo ?: return
         val m = getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 0)
-        p.setPauseAtEndOfMediaItems(m == 1)
+        p.setPauseAtEndOfMediaItems(m == 0 || m == 1)
         p.setRepeatMode(if (m == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
     }
 
@@ -142,6 +150,7 @@ class PlaybackService : MediaSessionService() {
         val l = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 h.removeCallbacks(saver)
+                if (isPlaying) h.removeCallbacks(nextRun)
                 if (isPlaying) h.postDelayed(saver, 5000)
                 else {
                     savePlayback(this@PlaybackService, player)
@@ -149,7 +158,18 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 0) == 0 &&
+                    player.hasNextMediaItem()
+                ) {
+                    h.removeCallbacks(nextRun)
+                    h.postDelayed(nextRun, 1200L)
+                }
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                h.removeCallbacks(nextRun)
                 savePlayback(this@PlaybackService, player)
             }
 
@@ -158,6 +178,7 @@ class PlaybackService : MediaSessionService() {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) h.removeCallbacks(nextRun)
                 val o = oldPosition.mediaItem?.localConfiguration?.uri?.toString() ?: return
                 val n = newPosition.mediaItem?.localConfiguration?.uri?.toString()
                 if (o == n) return
