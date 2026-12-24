@@ -151,7 +151,7 @@ class MainActivity : Activity() {
         topIcons.addView(lockBtn)
         topIcons.addView(rotBtn)
         topIcons.addView(topFav)
-        topIcons.addView(topIconBtn("ℹ️") { showInfo() })
+        topIcons.addView(topIconBtn("info") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
             setMargins(0, dp(6), dp(6), 0)
         })
