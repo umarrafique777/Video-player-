@@ -148,8 +148,6 @@ class MainActivity : Activity() {
         lockBtn = topIconBtn("unlock") { toggleScreenLock(true) }
         rotBtn = topIconBtn("rotate") { toggleManualRotation() }
         topFav = topIconBtn("heart") { toggleFav() }
-        topIcons.addView(lockBtn)
-        topIcons.addView(rotBtn)
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("info") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
@@ -173,7 +171,7 @@ class MainActivity : Activity() {
         })
 
         resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
-        val icon = AspectIcon(this)
+        val icon = topIconBtn("aspect") {}
         aspectBtn = icon
         icon.setOnClickListener { cycleAspect() }
         icon.setOnLongClickListener { showAspectMenu(); true }
@@ -181,12 +179,18 @@ class MainActivity : Activity() {
         try {
             val basic = findV("exo_basic_controls") as? ViewGroup
             if (basic != null) {
-                basic.addView(icon, 0, LinearLayout.LayoutParams(dp(44), dp(44)).apply { gravity = Gravity.CENTER_VERTICAL })
+                listOf(lockBtn, rotBtn, icon).forEachIndexed { i, b ->
+                    b.setPadding(0, 0, 0, 0)
+                    basic.addView(b, i, LinearLayout.LayoutParams(dp(46), dp(46)).apply { gravity = Gravity.CENTER_VERTICAL })
+                }
+                (findV("exo_settings") as? android.widget.ImageView)?.setImageDrawable(Ic.drawable(resources, "settings"))
                 inside = true
             }
         } catch (_: Exception) {
         }
         if (!inside) {
+            topIcons.addView(lockBtn, 0)
+            topIcons.addView(rotBtn, 1)
             root.addView(icon, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.BOTTOM or Gravity.END).apply {
                 setMargins(0, 0, dp(52), -dp(3))
             })
@@ -1099,25 +1103,5 @@ class MainActivity : Activity() {
             }
             true
         }
-    }
-}
-
-private class AspectIcon(ctx: Context) : View(ctx) {
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-    }
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = 0xFFE67E22.toInt() }
-    init { isClickable = true }
-    override fun drawableStateChanged() { super.drawableStateChanged(); invalidate() }
-    override fun onDraw(c: Canvas) {
-        val s = minOf(width, height).toFloat()
-        val x0 = (width - s) / 2f; val y0 = (height - s) / 2f
-        if (isPressed) c.drawCircle(x0 + s / 2f, y0 + s / 2f, s / 2f, glow)
-        line.strokeWidth = s * 0.07f
-        val l = x0 + s * 0.20f; val t = y0 + s * 0.28f; val r = x0 + s * 0.80f; val b = y0 + s * 0.72f
-        c.drawRoundRect(l, t, r, b, s * 0.07f, s * 0.07f, line)
-        val gap = s * 0.09f; val len = s * 0.13f
-        c.drawLine(l + gap, t + gap + len, l + gap, t + gap, line); c.drawLine(l + gap, t + gap, l + gap + len, t + gap, line)
-        c.drawLine(r - gap, b - gap - len, r - gap, b - gap, line); c.drawLine(r - gap, b - gap, r - gap - len, b - gap, line)
     }
 }
