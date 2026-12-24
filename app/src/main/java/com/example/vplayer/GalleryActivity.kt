@@ -168,7 +168,7 @@ class GalleryActivity : Activity() {
             isAudio -> t("audio_title")
             else -> t("video_gallery")
         }
-        return if (pickFor != null) "➕ $base" else base
+        return if (pickFor != null) "+ $base" else base
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -188,12 +188,12 @@ class GalleryActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Th.bg(this@GalleryActivity)) }
         val topBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutTransition = LayoutTransition() }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(6), dp(6), 0) }
-        backBtn = iconBtn("‹", 32f) { handleBack() }.apply { visibility = View.GONE }
+        backBtn = iconBtn("back", 32f) { handleBack() }.apply { visibility = View.GONE }
         top.addView(backBtn)
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (exitOnRoot || standalone) {
-            top.addView(iconBtn("🎬", 24f) {
+            top.addView(iconBtn("video", 24f) {
                 if (standalone) {
                     startActivity(Intent(this, MainActivity::class.java).putExtra("fromHolder", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                 } else {
@@ -204,7 +204,7 @@ class GalleryActivity : Activity() {
                 finish()
             })
         }
-        top.addView(iconBtn("⚙", 24f) { startActivity(Intent(this, SettingsActivity::class.java)) })
+        top.addView(iconBtn("settings", 24f) { startActivity(Intent(this, SettingsActivity::class.java)) })
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 32f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), dp(20), dp(10)) }
         topBox.addView(largeTitle, LinearLayout.LayoutParams(-1, -2))
@@ -260,8 +260,16 @@ class GalleryActivity : Activity() {
         if (!loaded && !plMode && hasPerm()) load()
     }
 
+    private fun iconAction(icon: String, label: String, extra: String = "", action: () -> Unit): TextView = TextView(this).apply {
+        text = android.text.TextUtils.concat(Ic.icon(icon, Color.WHITE, 22), extra)
+        contentDescription = label; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        setPadding(dp(4), dp(12), dp(4), dp(12)); setBackgroundColor(0xFF1C1C1E.toInt())
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        setOnClickListener { action() }
+    }
+
     private fun iconBtn(label: String, size: Float, action: () -> Unit): TextView = TextView(this).apply {
-        text = label; textSize = size; setTextColor(Th.fg(context)); gravity = Gravity.CENTER
+        text = Ic.icon(label, Th.fg(context), size.toInt().coerceAtMost(28)); textSize = size; gravity = Gravity.CENTER
         setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { action() }
     }
 
@@ -319,7 +327,7 @@ class GalleryActivity : Activity() {
         PlaylistHolder.uris = emptyList(); PlaylistHolder.names = emptyList()
         val f = svcFuture ?: MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync().also { svcFuture = it }
         f.addListener({
-            try { val c = f.get(); c.setMediaItems(items, idx, start); c.prepare(); c.play(); toast("▶ $title") } catch (_: Exception) {}
+            try { val c = f.get(); c.setMediaItems(items, idx, start); c.prepare(); c.play(); toast(title) } catch (_: Exception) {}
         }, { r -> ui.post(r) })
     }
 
@@ -403,14 +411,14 @@ class GalleryActivity : Activity() {
             var sub = "${all.size} " + t("video_unit")
             if (pickFor != null) {
                 val pc = all.count { picked.containsKey(uriOf(it)) }
-                if (pc > 0) sub += "   ✅ $pc"
+                if (pc > 0) sub += "   ✓ $pc"
             }
-            rows.add(Row("🎬 ${t("all_videos")}", sub, ContentUris.withAppendedId(baseUri(), all[0].id), false, isAllVideos = true))
+            rows.add(Row(t("all_videos"), sub, ContentUris.withAppendedId(baseUri(), all[0].id), false, isAllVideos = true))
         }
         for ((b, l) in all.groupBy { it.bucket }.toSortedMap(String.CASE_INSENSITIVE_ORDER)) {
             var sub = "${l.size} " + t(if (isAudio) "audio_unit" else "video_unit")
-            if (pickFor != null) { val pc = l.count { picked.containsKey(uriOf(it)) }; if (pc > 0) sub += "   ✅ $pc" }
-            rows.add(Row("📁 $b", sub, ContentUris.withAppendedId(baseUri(), l[0].id), isAudio, bucket = b))
+            if (pickFor != null) { val pc = l.count { picked.containsKey(uriOf(it)) }; if (pc > 0) sub += "   ✓ $pc" }
+            rows.add(Row(b, sub, ContentUris.withAppendedId(baseUri(), l[0].id), isAudio, bucket = b))
         }
         refreshHeader(); buildActions(); if (pickFor != null) updatePickBar()
         rowAdapter.notifyDataSetChanged(); restoreScroll()
@@ -420,7 +428,7 @@ class GalleryActivity : Activity() {
         current = null; showingAllVideos = true; rows.clear()
         for (v in all) {
             val u = ContentUris.withAppendedId(baseUri(), v.id)
-            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
+            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✓  " else "○  "
             rows.add(Row(mark + v.name, fmt(v.dur), u, isAudio, item = v))
         }
         refreshHeader(); buildActions(); if (pickFor != null) updatePickBar()
@@ -431,7 +439,7 @@ class GalleryActivity : Activity() {
         current = bucket; showingAllVideos = false; rows.clear()
         for (v in all.filter { it.bucket == bucket }) {
             val u = ContentUris.withAppendedId(baseUri(), v.id)
-            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✅  " else "⬜  "
+            val mark = if (pickFor == null) "" else if (picked.containsKey(u.toString())) "✓  " else "○  "
             rows.add(Row(mark + v.name, fmt(v.dur), u, isAudio, item = v))
         }
         refreshHeader(); buildActions(); if (pickFor != null) updatePickBar()
@@ -449,7 +457,7 @@ class GalleryActivity : Activity() {
         plOpen = null; prefs.edit().remove("plOpen").apply(); denyBox.visibility = View.GONE; listV.visibility = View.VISIBLE; rows.clear()
         for (n in Playlists.names(this)) {
             val l = Playlists.get(this, n); val first = l.firstOrNull()
-            rows.add(Row("📋 $n", "${l.size} " + t("items_unit"), first?.let { Uri.parse(it.uri) }, first?.aud ?: false, pl = n))
+            rows.add(Row(n, "${l.size} " + t("items_unit"), first?.let { Uri.parse(it.uri) }, first?.aud ?: false, pl = n))
         }
         refreshHeader(); buildActions(); rowAdapter.notifyDataSetChanged(); restoreScroll()
         if (rows.isEmpty()) toast(t("no_pl"))
@@ -459,7 +467,7 @@ class GalleryActivity : Activity() {
         plOpen = name; prefs.edit().putString("plOpen", name).apply(); denyBox.visibility = View.GONE; listV.visibility = View.VISIBLE; rows.clear()
         val l = Playlists.get(this, name)
         for ((i, e) in l.withIndex()) {
-            rows.add(Row(e.name.ifEmpty { "file" }, (if (e.aud) "🎵  " else "🎬  ") + "${i + 1}", Uri.parse(e.uri), e.aud, pl = name, idx = i))
+            rows.add(Row(e.name.ifEmpty { "file" }, "${i + 1}", Uri.parse(e.uri), e.aud, pl = name, idx = i))
         }
         refreshHeader(); buildActions(); rowAdapter.notifyDataSetChanged(); restoreScroll()
         if (rows.isEmpty()) toast(t("empty_pl"))
@@ -470,12 +478,12 @@ class GalleryActivity : Activity() {
         if (!plMode || pickFor != null) { actions.visibility = View.GONE; return }
         actions.visibility = View.VISIBLE
         val po = plOpen
-        if (po == null) actions.addView(mkBtn(this, "➕ " + t("new_pl")) { askNewPlaylist() })
+        if (po == null) actions.addView(iconAction("add", t("new_pl")) { askNewPlaylist() })
         else {
-            actions.addView(mkBtn(this, "▶ " + t("play_all"), true) { playPlaylist(po, 0) })
-            actions.addView(mkBtn(this, "➕ " + t("add"), true) { startPick(po) })
-            actions.addView(mkBtn(this, "✏ " + t("rename"), true) { askRename(po) })
-            actions.addView(mkBtn(this, "🗑 " + t("delete"), true) { askDelete(po) })
+            actions.addView(iconAction("play", t("play_all")) { playPlaylist(po, 0) })
+            actions.addView(iconAction("add", t("add")) { startPick(po) })
+            actions.addView(iconAction("edit", t("rename")) { askRename(po) })
+            actions.addView(iconAction("delete", t("delete")) { askDelete(po) })
         }
     }
 
@@ -520,11 +528,11 @@ class GalleryActivity : Activity() {
 
     private fun updatePickBar() {
         pickBar.removeAllViews()
-        pickBar.addView(mkBtn(this, "🖼 " + t("gallery"), true) { switchKind(false) })
-        pickBar.addView(mkBtn(this, "🎵 " + t("audio"), true) { switchKind(true) })
-        if (current != null || showingAllVideos) pickBar.addView(mkBtn(this, "☑ " + t("all"), true) { pickAll() })
-        pickBar.addView(mkBtn(this, "✔ ${t("done")} (${picked.size})", true) { finishPick(true) })
-        pickBar.addView(mkBtn(this, "✖", true) { finishPick(false) })
+        pickBar.addView(iconAction("gallery", t("gallery")) { switchKind(false) })
+        pickBar.addView(iconAction("music", t("audio")) { switchKind(true) })
+        if (current != null || showingAllVideos) pickBar.addView(iconAction("all", t("all")) { pickAll() })
+        pickBar.addView(iconAction("check", t("done"), " ${picked.size}") { finishPick(true) })
+        pickBar.addView(iconAction("close", t("close")) { finishPick(false) })
     }
 
     private fun togglePick(item: Item) {
