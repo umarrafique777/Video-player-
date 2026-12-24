@@ -36,7 +36,7 @@ class SettingsActivity : Activity() {
         page = intent.getStringExtra("page")
         sigAtStart = Th.sig(this)
         Th.applyBars(this)
-        applyRotation(this)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         applyBrightness(this)
         backCb = installBack(this) { finish() }
 
@@ -106,7 +106,7 @@ class SettingsActivity : Activity() {
         item(c, "rotate", t("rotation"), rotNames[rot], accent, null) {
             choose("rotation", rotNames, rot) {
                 prefs.edit().putInt("rot", it).apply()
-                applyRotation(this)
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
         }
 
@@ -132,12 +132,6 @@ class SettingsActivity : Activity() {
             if (!auto) e.putFloat("bval", sysBrightness(this))
             e.apply()
             applyBrightness(this)
-        }
-
-        heading("sec_reel")
-        c = card()
-        switchItem(c, "reel", t("reel_mode"), t("reel_desc"), prefs.getBoolean("reel", false)) {
-            prefs.edit().putBoolean("reel", it).apply()
         }
     }
 
@@ -172,7 +166,7 @@ class SettingsActivity : Activity() {
         }
         val cols = Th.cols(this)
         item(c, "columns", t("grid_cols"), "$cols", accent, null) {
-            choose("grid_cols", arrayOf("2", "3", "4"), cols - 2) {
+            choose("grid_cols", arrayOf("2", "3", "4", "5", "6"), cols - 2) {
                 prefs.edit().putInt("cols", it + 2).apply()
                 recreate()
             }
