@@ -18,6 +18,7 @@ object Ic {
         "next" to "M9 5L16 12L9 19",
         "video" to "M4 5H20Q21 5 21 6V18Q21 19 20 19H4Q3 19 3 18V6Q3 5 4 5Z M10 9L15 12L10 15Z",
         "settings" to "M4 7H10 M14 7H20 M10 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17H8 M12 17H20 M8 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        "aspect" to "M4 6H20Q21 6 21 7V17Q21 18 20 18H4Q3 18 3 17V7Q3 6 4 6Z M7 12V9H10 M17 12V15H14",
         "info" to "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 11V17 M12 7.5h.1",
         "add" to "M12 5V19 M5 12H19",
         "heart" to "M12 20C7 16 3 13 3 8.5C3 6 5 4 7.5 4C9.5 4 11 5 12 7C13 5 14.5 4 16.5 4C19 4 21 6 21 8.5C21 13 17 16 12 20Z",
@@ -48,6 +49,14 @@ object Ic {
         val s = SpannableString(" ")
         s.setSpan(IconSpan(paths[name] ?: paths.getValue("close"), color, sizeDp, filled), 0, 1, 0)
         return s
+    }
+
+    fun drawable(res: android.content.res.Resources, name: String, sizeDp: Int = 24): android.graphics.drawable.Drawable {
+        val px = (sizeDp * res.displayMetrics.density).toInt()
+        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+        val span = IconSpan(paths[name] ?: paths.getValue("close"), Color.WHITE, sizeDp, false)
+        span.draw(Canvas(bmp), null, 0, 0, 0f, 0, 0, px, Paint())
+        return android.graphics.drawable.BitmapDrawable(res, bmp)
     }
 
     private class IconSpan(data: String, val color: Int, val sizeDp: Int, val filled: Boolean) : ReplacementSpan() {
