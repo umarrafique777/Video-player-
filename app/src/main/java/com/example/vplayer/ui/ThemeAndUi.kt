@@ -53,7 +53,7 @@ object Th {
         else -> 4
     }
 
-    fun cols(ctx: Context): Int = sp(ctx).getInt("cols", 3).coerceIn(2, 4)
+    fun cols(ctx: Context): Int = sp(ctx).getInt("cols", 3).coerceIn(2, 6)
 
     fun darken(c: Int, f: Float): Int =
         Color.rgb((Color.red(c) * f).toInt(), (Color.green(c) * f).toInt(), (Color.blue(c) * f).toInt())
