@@ -1,7 +1,8 @@
 package com.example.vplayer
 
+import android.view.ScaleGestureDetector
+import android.view.MotionEvent
 import android.Manifest
-import android.animation.LayoutTransition
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
@@ -92,7 +93,7 @@ class GalleryActivity : Activity() {
 
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun cellH() = when (Th.cols(this)) { 2 -> 150; 4 -> 80; else -> 100 }
+    private fun cellH() = when (Th.cols(this)) { 2 -> 150; 4 -> 80; 5 -> 64; 6 -> 52; else -> 100 }
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
     private fun baseUri(): Uri = if (isAudio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
     private fun uriOf(it: Item): String = ContentUris.withAppendedId(baseUri(), it.id).toString()
@@ -182,11 +183,11 @@ class GalleryActivity : Activity() {
         exitOnRoot = intent.getBooleanExtra("exitOnRoot", false)
         standalone = intent.getBooleanExtra("standalone", false)
         grid = prefs.getBoolean("grid", true)
-        applyRotation(this); applyBrightness(this)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; applyBrightness(this)
         backCb = installBack(this) { handleBack() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Th.bg(this@GalleryActivity)) }
-        val topBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutTransition = LayoutTransition() }
+        val topBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(6), dp(6), 0) }
         backBtn = iconBtn("back", 32f) { handleBack() }.apply { visibility = View.GONE }
         top.addView(backBtn)
@@ -219,13 +220,7 @@ class GalleryActivity : Activity() {
             setOnItemLongClickListener { _, _, pos, _ -> rows.getOrNull(pos)?.let { onRowLong(it) }; true }
         }
         root.addView(listV, LinearLayout.LayoutParams(-1, 0, 1f))
-        (listV as? AbsListView)?.setOnScrollListener(object : AbsListView.OnScrollListener {
-            override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
-            override fun onScroll(view: AbsListView, first: Int, visible: Int, total: Int) {
-                val sc = first > 0 || (view.getChildAt(0)?.top ?: 0) < -dp(8)
-                if (sc != scrolled) { scrolled = sc; applyCollapse() }
-            }
-        })
+        setupPinch()
 
         bar = buildBar(this, { switchKind(false) }, { switchKind(true) }, { showPlaylists() }, { pickFile() }).apply {
             setPadding(dp(8), dp(8), dp(8), dp(14))
@@ -255,7 +250,7 @@ class GalleryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        applyRotation(this); applyBrightness(this)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; applyBrightness(this)
         if (Th.sig(this) != sigAtStart) { recreate(); return }
         if (!loaded && !plMode && hasPerm()) load()
     }
@@ -279,14 +274,48 @@ class GalleryActivity : Activity() {
         val title = titleNow()
         header.text = title; largeTitle.text = title
         backBtn.visibility = if (isRootLevel()) View.GONE else View.VISIBLE
-        if (!isRootLevel()) scrolled = false
         applyCollapse()
     }
 
     private fun applyCollapse() {
-        val large = isRootLevel() && !scrolled
+        val large = isRootLevel()
         largeTitle.visibility = if (large) View.VISIBLE else View.GONE
-        header.animate().alpha(if (large) 0f else 1f).setDuration(160).start()
+        header.alpha = if (large) 0f else 1f
+    }
+
+    // 3 two-finger zoom changes the number of grid columns
+    private fun setupPinch() {
+        val gv = listV as? GridView ?: return
+        var factor = 1f
+        var pinching = false
+        val det = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                factor *= d.scaleFactor
+                val cols = Th.cols(this@GalleryActivity)
+                val next = if (factor > 1.25f) cols - 1 else if (factor < 0.8f) cols + 1 else return true
+                factor = 1f
+                if (next !in 2..6) return true
+                prefs.edit().putInt("cols", next).apply()
+                sigAtStart = Th.sig(this@GalleryActivity)
+                val first = gv.firstVisiblePosition
+                gv.numColumns = next
+                gv.adapter = rowAdapter
+                gv.setSelection(first)
+                return true
+            }
+        })
+        gv.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { pinching = false; factor = 1f }
+            det.onTouchEvent(e)
+            if (e.pointerCount > 1 && !pinching) {
+                pinching = true
+                val cancel = MotionEvent.obtain(e)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                gv.onTouchEvent(cancel)
+                cancel.recycle()
+            }
+            pinching
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
