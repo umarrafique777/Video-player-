@@ -128,7 +128,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun applyEnd() {
         val p = exo ?: return
-        val m = getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 0)
+        val m = getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 1)
         p.setPauseAtEndOfMediaItems(m == 0 || m == 1)
         p.setRepeatMode(if (m == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF)
     }
@@ -160,7 +160,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
-                    getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 0) == 0 &&
+                    getSharedPreferences(AppKeys.PREFS_MAIN, MODE_PRIVATE).getInt("end", 1) == 0 &&
                     player.hasNextMediaItem()
                 ) {
                     h.removeCallbacks(nextRun)
