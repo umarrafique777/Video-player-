@@ -39,7 +39,7 @@ object Ic {
         "return" to "M9 6L4 11L9 16 M4 11H15a5 5 0 0 1 0 10H12",
         "sun" to "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M12 2V4 M12 20V22 M2 12H4 M20 12H22 M5 5L6.5 6.5 M17.5 17.5L19 19 M5 19L6.5 17.5 M17.5 6.5L19 5",
         "moon" to "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10Z",
-        "reel" to "M7 3H17V21H7Z M10 9L14 12L10 15Z",
+        "reel" to "M8 6H16Q17 6 17 7V17Q17 18 16 18H8Q7 18 7 17V7Q7 6 8 6Z M10.5 9.5L14 12L10.5 14.5Z M9 3L12 1L15 3 M9 21L12 23L15 21",
         "shape" to "M7 4H17Q20 4 20 7V17Q20 20 17 20H7Q4 20 4 17V7Q4 4 7 4Z",
         "grid" to "M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H20V20H14Z",
         "columns" to "M4 4H20V20H4Z M9.3 4V20 M14.7 4V20"
@@ -51,10 +51,10 @@ object Ic {
         return s
     }
 
-    fun drawable(res: android.content.res.Resources, name: String, sizeDp: Int = 24): android.graphics.drawable.Drawable {
+    fun drawable(res: android.content.res.Resources, name: String, sizeDp: Int = 24, color: Int = Color.WHITE): android.graphics.drawable.Drawable {
         val px = (sizeDp * res.displayMetrics.density).toInt()
         val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
-        val span = IconSpan(paths[name] ?: paths.getValue("close"), Color.WHITE, sizeDp, false)
+        val span = IconSpan(paths[name] ?: paths.getValue("close"), color, sizeDp, false)
         span.draw(Canvas(bmp), null, 0, 0, 0f, 0, 0, px, Paint())
         return android.graphics.drawable.BitmapDrawable(res, bmp)
     }
