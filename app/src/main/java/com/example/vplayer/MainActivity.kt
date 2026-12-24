@@ -46,6 +46,7 @@ import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -87,6 +88,10 @@ class MainActivity : Activity() {
     private lateinit var unlockOverlayBtn: TextView
     private var swipeY = 0f
     private var reelBusy = false
+    private lateinit var peek: ImageView
+    private val frames = HashMap<String, Bitmap>()
+    private val frameLoader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val hidePeek = Runnable { peek.visibility = View.GONE }
     private var screenLocked = false
     private var zoomScale = 1f
     private val favName = "⭐ Favorites"
@@ -101,7 +106,7 @@ class MainActivity : Activity() {
     private fun t(k: String) = tr(this, k)
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun lastKind(): String = prefs.getString("lastKind", "v") ?: "v"
-    private fun backMode(): Int = prefs.getInt("backmode", 2)
+    private fun backMode(): Int = prefs.getInt("backmode", 1)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +120,11 @@ class MainActivity : Activity() {
         }
         root.addView(playerView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         styleControls()
+
+        peek = ImageView(this).apply {
+            setBackgroundColor(Color.BLACK); scaleType = ImageView.ScaleType.FIT_CENTER; visibility = View.GONE
+        }
+        root.addView(peek, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
         hud = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 22f
@@ -253,6 +263,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        frameLoader.shutdownNow()
         main.removeCallbacksAndMessages(null)
         uninstallBack(this, backCb)
         backCb = null
@@ -405,30 +416,78 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun finishReelSwipe(dy: Float) {
+    private fun neighbourUri(next: Boolean): Uri? {
+        val c = controller ?: return null
+        if (c.mediaItemCount == 0) return null
+        var i = if (next) c.nextMediaItemIndex else c.previousMediaItemIndex
+        if (i < 0) { if (!next) return null; i = 0 }
+        return c.getMediaItemAt(i).localConfiguration?.uri
+    }
+
+    private fun preloadFrames() {
+        if (!reel() || frameLoader.isShutdown) return
+        val wanted = listOfNotNull(neighbourUri(true), neighbourUri(false))
+        frames.keys.retainAll(wanted.map { it.toString() }.toSet())
+        for (u in wanted) {
+            if (frames.containsKey(u.toString())) continue
+            frameLoader.execute {
+                val r = android.media.MediaMetadataRetriever()
+                var bmp: Bitmap? = null
+                try {
+                    r.setDataSource(applicationContext, u)
+                    bmp = r.getFrameAtTime(0L)?.let { f ->
+                        val k = 1280f / maxOf(f.width, f.height)
+                        if (k < 1f) Bitmap.createScaledBitmap(f, (f.width * k).toInt(), (f.height * k).toInt(), true) else f
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    try { r.release() } catch (_: Exception) {}
+                }
+                bmp?.let { b -> main.post { frames[u.toString()] = b } }
+            }
+        }
+    }
+
+    private fun dragReel(y: Float) {
+        playerView.translationY = y
+        if (y == 0f) return
+        val next = y < 0
+        val uri = neighbourUri(next)
+        if (uri == null) { peek.visibility = View.GONE; return }
+        main.removeCallbacks(hidePeek)
+        peek.setImageBitmap(frames[uri.toString()])
+        peek.translationY = y + if (next) playerView.height.toFloat() else -playerView.height.toFloat()
+        peek.visibility = View.VISIBLE
+    }
+
+    private fun resetReel() {
+        main.removeCallbacks(hidePeek)
+        playerView.animate().cancel(); peek.animate().cancel()
+        playerView.translationY = 0f; peek.visibility = View.GONE; reelBusy = false
+    }
+
+    private fun finishReelSwipe(dy: Float, quick: Boolean) {
         val h = playerView.height.toFloat().coerceAtLeast(1f)
-        val th = h * 0.12f
+        val th = if (quick) dp(20).toFloat() else minOf(dp(56).toFloat(), h * 0.08f)
         val next = dy > th
         val prev = dy < -th
         val back = DecelerateInterpolator()
-        if (!next && !prev) {
-            playerView.animate().translationY(0f).setDuration(150).setInterpolator(back).start()
+        if ((!next && !prev) || (prev && controller?.hasPreviousMediaItem() != true)) {
+            if (prev) show(t("no_prev"))
+            peek.animate().translationY(if (playerView.translationY < 0) h else -h).setDuration(150).setInterpolator(back).start()
+            playerView.animate().translationY(0f).setDuration(150).setInterpolator(back)
+                .withEndAction { peek.visibility = View.GONE }.start()
             return
         }
-        if (prev && controller?.hasPreviousMediaItem() != true) {
-            playerView.animate().translationY(0f).setDuration(180).setInterpolator(back).start()
-            show(t("no_prev"))
-            return
-        }
-        val outY = if (next) -h else h
         reelBusy = true
-        playerView.animate().translationY(outY).setDuration(170).setInterpolator(AccelerateInterpolator())
+        peek.animate().translationY(0f).setDuration(180).setInterpolator(back).start()
+        playerView.animate().translationY(if (next) -h else h).setDuration(180).setInterpolator(back)
             .withEndAction {
                 if (isFinishing || isDestroyed) { reelBusy = false; return@withEndAction }
+                playerView.translationY = 0f
                 reelStep(next)
-                playerView.translationY = -outY
-                playerView.animate().translationY(0f).setDuration(260).setInterpolator(back)
-                    .withEndAction { reelBusy = false }.start()
+                reelBusy = false
+                main.postDelayed(hidePeek, 800L)
             }.start()
     }
 
@@ -622,14 +681,18 @@ class MainActivity : Activity() {
                 override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                     resetZoom()
                     refreshFav()
+                    preloadFrames()
                 }
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
-                        prefs.getInt("end", 0) == 0 && c.hasNextMediaItem()
+                        prefs.getInt("end", 1) == 0 && c.hasNextMediaItem()
                     ) show("⏳ ${t("next_in")} 1.2s")
                 }
                 override fun onVideoSizeChanged(videoSize: VideoSize) { applyForced(); playerView.post { applyForced() } }
-                override fun onRenderedFirstFrame() { applyForced() }
+                override fun onRenderedFirstFrame() {
+                    applyForced()
+                    if (!reelBusy && mode != 4) { main.removeCallbacks(hidePeek); peek.visibility = View.GONE }
+                }
             }
             playerListener = l
             c.addListener(l)
@@ -654,7 +717,7 @@ class MainActivity : Activity() {
             if (pm.isInteractive && !minimized) { controller?.pause(); PipState.active = false }
         } else PipState.active = false
         if (fast) { controller?.setPlaybackSpeed(1f); fast = false; hud.visibility = View.GONE }
-        playerView.animate().cancel(); playerView.translationY = 0f; reelBusy = false; mode = 0; seekMs = 0
+        resetReel(); mode = 0; seekMs = 0
         controller?.let { c -> playerListener?.let { c.removeListener(it) } }
         playerListener = null
         playerView.player = null
@@ -945,7 +1008,7 @@ class MainActivity : Activity() {
         val det = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
                 if (screenLocked || reelBusy) return false
-                mode = 0; seekMs = 0; volAcc = 0f; swipeY = 0f; return true
+                mode = 0; seekMs = 0; volAcc = 0f; swipeY = 0f; preloadFrames(); return true
             }
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (screenLocked) return true
@@ -997,7 +1060,7 @@ class MainActivity : Activity() {
                         }
                         show("${t("volume")}: ${audio.getStreamVolume(AudioManager.STREAM_MUSIC)}/$max")
                     }
-                    4 -> { swipeY += dy; playerView.translationY = -swipeY * 0.9f }
+                    4 -> { swipeY += dy; dragReel(-swipeY) }
                     3 -> {
                         seekMs += (-dx * 60).toLong()
                         val sign = if (seekMs >= 0) "+" else "-"
@@ -1016,7 +1079,13 @@ class MainActivity : Activity() {
             }
             if (reelBusy && e.action != MotionEvent.ACTION_UP && e.action != MotionEvent.ACTION_CANCEL) return@setOnTouchListener true
             scaleDet.onTouchEvent(e)
-            if (!scaleDet.isInProgress) det.onTouchEvent(e)
+            if (!scaleDet.isInProgress) {
+                // The view moves with the finger, so measure the swipe in screen position
+                val ev = MotionEvent.obtain(e)
+                ev.offsetLocation(0f, playerView.translationY)
+                det.onTouchEvent(ev)
+                ev.recycle()
+            }
             if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) {
                 if (fast) { controller?.setPlaybackSpeed(1f); fast = false; hud.visibility = View.GONE }
                 if (mode == 3 && seekMs != 0L) {
@@ -1025,7 +1094,7 @@ class MainActivity : Activity() {
                         c.seekTo((c.currentPosition + seekMs).coerceIn(0, dur))
                     }
                 }
-                if (mode == 4 && !reelBusy) finishReelSwipe(swipeY)
+                if (mode == 4 && !reelBusy) finishReelSwipe(swipeY, e.eventTime - e.downTime < 300)
                 mode = 0; seekMs = 0; swipeY = 0f
             }
             true
