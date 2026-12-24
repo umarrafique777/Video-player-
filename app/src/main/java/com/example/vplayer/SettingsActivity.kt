@@ -112,7 +112,7 @@ class SettingsActivity : Activity() {
 
         heading("sec_playback")
         c = card()
-        val end = prefs.getInt("end", 0)
+        val end = prefs.getInt("end", 1)
         item(c, "🔁", t("on_end"), t("end$end"), accent, null) {
             choose("on_end", Array(3) { t("end$it") }, end) { prefs.edit().putInt("end", it).apply() }
         }
@@ -120,7 +120,7 @@ class SettingsActivity : Activity() {
         item(c, "🚀", t("startup"), t("start$st"), accent, null) {
             choose("startup", Array(2) { t("start$it") }, st) { prefs.edit().putInt("startup", it).apply() }
         }
-        val back = prefs.getInt("backmode", 2)
+        val back = prefs.getInt("backmode", 1)
         item(c, "↩️", t("back_action"), t("back$back"), accent, null) {
             choose("back_action", Array(3) { t("back$it") }, back) { prefs.edit().putInt("backmode", it).apply() }
         }
