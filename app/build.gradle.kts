@@ -9,8 +9,28 @@ android {
         applicationId = "com.example.vplayer"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1.0"
+    }
+    signingConfigs {
+        create("release") {
+            // Supply these values through environment variables; never commit the keystore.
+            val releaseStore = System.getenv("RELEASE_STORE_FILE")
+            if (!releaseStore.isNullOrBlank()) storeFile = file(releaseStore)
+            storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            // Keep the same applicationId so local debug builds can replace earlier debug builds
+            // when they are signed with the same machine's Android debug key.
+        }
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

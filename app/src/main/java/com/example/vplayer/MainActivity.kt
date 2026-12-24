@@ -83,6 +83,7 @@ class MainActivity : Activity() {
     private lateinit var favBtn: TextView
     private lateinit var topIcons: LinearLayout
     private lateinit var topFav: TextView
+    private lateinit var reelToggleBtn: TextView
     private lateinit var lockBtn: TextView
     private lateinit var rotBtn: TextView
     private lateinit var unlockOverlayBtn: TextView
@@ -148,19 +149,22 @@ class MainActivity : Activity() {
         lockBtn = topIconBtn("unlock") { toggleScreenLock(true) }
         rotBtn = topIconBtn("rotate") { toggleManualRotation() }
         topFav = topIconBtn("heart") { toggleFav() }
-        val reelSwitch = ReelSwitch(this, reel())
-        reelSwitch.contentDescription = t("reel_mode")
-        reelSwitch.setOnClickListener {
-            val on = !reel()
-            prefs.edit().putBoolean("reel", on).apply()
-            reelSwitch.set(on)
-            resetReel()
-            applyReel()
-            preloadFrames()
-            show(t("reel_mode") + if (on) " ✓" else " ✕")
+        reelToggleBtn = TextView(this).apply {
+            text = t("reel_mode")
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(0x99000000.toInt())
+            }
+            contentDescription = t("reel_mode")
+            setOnClickListener { toggleReelMode() }
         }
         topIcons.gravity = Gravity.CENTER_VERTICAL
-        topIcons.addView(reelSwitch, LinearLayout.LayoutParams(dp(64), dp(40)).apply { rightMargin = dp(4) })
+        topIcons.addView(reelToggleBtn, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(4) })
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("info") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
@@ -313,6 +317,15 @@ class MainActivity : Activity() {
 
     private fun reel(): Boolean = prefs.getBoolean("reel", false)
 
+    private fun toggleReelMode() {
+        val enabled = !reel()
+        prefs.edit().putBoolean("reel", enabled).apply()
+        resetReel()
+        applyReel()
+        preloadFrames()
+        show(t("reel_mode") + if (enabled) " ✓" else " ✕")
+    }
+
     private fun reelBtn(label: String, action: () -> Unit): TextView = TextView(this).apply {
         text = Ic.icon(label); textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000) }
@@ -322,6 +335,7 @@ class MainActivity : Activity() {
 
     private fun applyReel() {
         val r = reel()
+        if (::reelToggleBtn.isInitialized) reelToggleBtn.isSelected = r
         playerView.setShowNextButton(!r)
         playerView.setShowPreviousButton(!r)
         playerView.setShowRewindButton(!r)
@@ -1136,37 +1150,3 @@ class MainActivity : Activity() {
     }
 }
 
-private class ReelSwitch(ctx: android.content.Context, private var on: Boolean) : View(ctx) {
-    private val d = resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val icon = Ic.drawable(resources, "reel", 20, 0xFF111111.toInt())
-    private var pos = if (on) 1f else 0f
-
-    init { isClickable = true }
-
-    fun set(value: Boolean) {
-        on = value
-        android.animation.ValueAnimator.ofFloat(pos, if (value) 1f else 0f).apply {
-            duration = 160
-            addUpdateListener { pos = it.animatedValue as Float; invalidate() }
-            start()
-        }
-    }
-
-    override fun onDraw(c: android.graphics.Canvas) {
-        val h = 30 * d
-        val top = (height - h) / 2f
-        val left = 4 * d
-        val right = width - 4 * d
-        paint.color = if (on) 0xFF2979FF.toInt() else 0x99666666.toInt()
-        c.drawRoundRect(left, top, right, top + h, h / 2, h / 2, paint)
-        val r = h / 2 - 2 * d
-        val cx = left + h / 2 + (right - left - h) * pos
-        val cy = height / 2f
-        paint.color = Color.WHITE
-        c.drawCircle(cx, cy, r, paint)
-        val half = (10 * d).toInt()
-        icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-        icon.draw(c)
-    }
-}

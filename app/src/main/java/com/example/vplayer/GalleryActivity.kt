@@ -76,6 +76,7 @@ class GalleryActivity : Activity() {
     private lateinit var header: TextView
     private lateinit var largeTitle: TextView
     private lateinit var backBtn: TextView
+    private lateinit var reelModeBtn: TextView
     private lateinit var actions: LinearLayout
     private lateinit var denyBox: LinearLayout
     private lateinit var listV: View
@@ -154,11 +155,23 @@ class GalleryActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    private fun permName(): String =
-        if (Build.VERSION.SDK_INT >= 33) (if (isAudio) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_MEDIA_VIDEO)
-        else Manifest.permission.READ_EXTERNAL_STORAGE
+    private fun permissionNames(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 && !isAudio -> arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        )
+        Build.VERSION.SDK_INT >= 33 && isAudio -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
 
-    private fun hasPerm() = checkSelfPermission(permName()) == PackageManager.PERMISSION_GRANTED
+    private fun hasPerm(): Boolean {
+        if (Build.VERSION.SDK_INT >= 34 && !isAudio) {
+            return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        }
+        return checkSelfPermission(permissionNames().first()) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun titleNow(): String {
         val base = when {
@@ -193,6 +206,22 @@ class GalleryActivity : Activity() {
         top.addView(backBtn)
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        reelModeBtn = TextView(this).apply {
+            text = t("reel_mode")
+            textSize = 13f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Th.fg(context))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(Th.card(this@GalleryActivity))
+                setStroke(dp(1), Th.accent(this@GalleryActivity))
+            }
+            contentDescription = t("reel_mode")
+            setOnClickListener { toggleReelModeFromGallery() }
+        }
+        top.addView(reelModeBtn, LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(4) })
         top.addView(iconBtn("settings", 24f) { startActivity(Intent(this, SettingsActivity::class.java)) })
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 32f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), dp(20), dp(10)) }
@@ -245,13 +274,14 @@ class GalleryActivity : Activity() {
         root.addView(pickBar, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
 
-        if (plMode) openPlaylistsStart() else if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
+        if (plMode) openPlaylistsStart() else if (hasPerm()) load() else requestPermissions(permissionNames(), 7)
     }
 
     override fun onResume() {
         super.onResume()
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; applyBrightness(this)
         if (Th.sig(this) != sigAtStart) { recreate(); return }
+        if (::reelModeBtn.isInitialized) updateReelModeButton()
         if (!loaded && !plMode && hasPerm()) load()
     }
 
@@ -274,7 +304,26 @@ class GalleryActivity : Activity() {
         val title = titleNow()
         header.text = title; largeTitle.text = title
         backBtn.visibility = if (isRootLevel()) View.GONE else View.VISIBLE
+        if (::reelModeBtn.isInitialized) {
+            reelModeBtn.visibility = if (!isAudio && !plMode && current == null && !showingAllVideos && pickFor == null) View.VISIBLE else View.GONE
+            updateReelModeButton()
+        }
         applyCollapse()
+    }
+
+    private fun toggleReelModeFromGallery() {
+        val enabled = !prefs.getBoolean("reel", false)
+        prefs.edit().putBoolean("reel", enabled).apply()
+        updateReelModeButton()
+        toast(t("reel_mode") + if (enabled) " ✓" else " ✕")
+    }
+
+    private fun updateReelModeButton() {
+        if (!::reelModeBtn.isInitialized) return
+        val enabled = prefs.getBoolean("reel", false)
+        reelModeBtn.isSelected = enabled
+        reelModeBtn.alpha = if (enabled) 1f else 0.82f
+        reelModeBtn.setTextColor(if (enabled) Th.accent(this) else Th.fg(this))
     }
 
     private fun applyCollapse() {
@@ -321,7 +370,7 @@ class GalleryActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (plMode) return
-        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) load() else showDenied()
+        if (hasPerm()) load() else showDenied()
     }
 
     private fun showDenied() { denyBox.visibility = View.VISIBLE; listV.visibility = View.GONE }
@@ -333,7 +382,7 @@ class GalleryActivity : Activity() {
         if (isAudio == audio && loaded) { showFolders(); return }
         isAudio = audio; loaded = false; current = null; all.clear(); rows.clear()
         rowAdapter.notifyDataSetChanged(); refreshHeader(); buildActions()
-        if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
+        if (hasPerm()) load() else requestPermissions(permissionNames(), 7)
     }
 
     private fun deliver() {
