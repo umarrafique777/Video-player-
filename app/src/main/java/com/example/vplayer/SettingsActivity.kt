@@ -51,7 +51,7 @@ class SettingsActivity : Activity() {
             setPadding(dp(6), dp(8), dp(16), dp(8))
         }
         bar.addView(TextView(this).apply {
-            text = "‹"; textSize = 34f; setTextColor(accent)
+            text = Ic.icon("back", accent, 28); textSize = 34f
             setPadding(dp(14), 0, dp(14), dp(4))
             setOnClickListener { finish() }
         })
@@ -92,10 +92,10 @@ class SettingsActivity : Activity() {
     private fun buildMain() {
         val lang = prefs.getString("lang", "en")
         var c = card()
-        item(c, "🎨", t("interface"), t("interface_desc"), null, chevron()) {
+        item(c, "palette", t("interface"), t("interface_desc"), null, chevron()) {
             startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "interface"))
         }
-        item(c, "🌐", t("language"), if (lang == "ur") "اردو" else "English", accent, null) {
+        item(c, "globe", t("language"), if (lang == "ur") "اردو" else "English", accent, null) {
             choose("language", arrayOf("English", "اردو"), if (lang == "ur") 1 else 0) {
                 prefs.edit().putString("lang", if (it == 1) "ur" else "en").apply()
                 recreate()
@@ -103,7 +103,7 @@ class SettingsActivity : Activity() {
         }
         val rot = prefs.getInt("rot", 0)
         val rotNames = Array(3) { t(arrayOf("rot_auto", "rot_portrait", "rot_landscape")[it]) }
-        item(c, "🔄", t("rotation"), rotNames[rot], accent, null) {
+        item(c, "rotate", t("rotation"), rotNames[rot], accent, null) {
             choose("rotation", rotNames, rot) {
                 prefs.edit().putInt("rot", it).apply()
                 applyRotation(this)
@@ -113,21 +113,21 @@ class SettingsActivity : Activity() {
         heading("sec_playback")
         c = card()
         val end = prefs.getInt("end", 1)
-        item(c, "🔁", t("on_end"), t("end$end"), accent, null) {
+        item(c, "repeat", t("on_end"), t("end$end"), accent, null) {
             choose("on_end", Array(3) { t("end$it") }, end) { prefs.edit().putInt("end", it).apply() }
         }
         val st = prefs.getInt("startup", 0)
-        item(c, "🚀", t("startup"), t("start$st"), accent, null) {
+        item(c, "start", t("startup"), t("start$st"), accent, null) {
             choose("startup", Array(2) { t("start$it") }, st) { prefs.edit().putInt("startup", it).apply() }
         }
         val back = prefs.getInt("backmode", 1)
-        item(c, "↩️", t("back_action"), t("back$back"), accent, null) {
+        item(c, "return", t("back_action"), t("back$back"), accent, null) {
             choose("back_action", Array(3) { t("back$it") }, back) { prefs.edit().putInt("backmode", it).apply() }
         }
 
         heading("sec_display")
         c = card()
-        switchItem(c, "☀️", t("auto_bright"), t("auto_bright_desc"), prefs.getInt("bright", 0) != 1) { auto ->
+        switchItem(c, "sun", t("auto_bright"), t("auto_bright_desc"), prefs.getInt("bright", 0) != 1) { auto ->
             val e = prefs.edit().putInt("bright", if (auto) 0 else 1)
             if (!auto) e.putFloat("bval", sysBrightness(this))
             e.apply()
@@ -136,7 +136,7 @@ class SettingsActivity : Activity() {
 
         heading("sec_reel")
         c = card()
-        switchItem(c, "🎞", t("reel_mode"), t("reel_desc"), prefs.getBoolean("reel", false)) {
+        switchItem(c, "reel", t("reel_mode"), t("reel_desc"), prefs.getBoolean("reel", false)) {
             prefs.edit().putBoolean("reel", it).apply()
         }
     }
@@ -144,7 +144,7 @@ class SettingsActivity : Activity() {
     private fun buildInterface() {
         var c = card()
         val theme = prefs.getInt("theme", 0)
-        item(c, "🌓", t("theme"), t("theme$theme"), accent, null) {
+        item(c, "moon", t("theme"), t("theme$theme"), accent, null) {
             choose("theme", Array(3) { t("theme$it") }, theme) {
                 prefs.edit().putInt("theme", it).apply()
                 recreate()
@@ -152,14 +152,14 @@ class SettingsActivity : Activity() {
         }
         val ac = prefs.getInt("accent", Th.accents[0])
         val acIdx = Th.accents.indexOf(ac).let { if (it < 0) 0 else it }
-        item(c, "🎨", t("accent"), t("c$acIdx"), accent, null) {
+        item(c, "palette", t("accent"), t("c$acIdx"), accent, null) {
             choose("accent", Array(Th.accents.size) { t("c$it") }, acIdx) {
                 prefs.edit().putInt("accent", Th.accents[it]).apply()
                 recreate()
             }
         }
         val shape = prefs.getInt("shape", 0)
-        item(c, "🔘", t("btn_shape"), t("shape$shape"), accent, null) {
+        item(c, "shape", t("btn_shape"), t("shape$shape"), accent, null) {
             choose("btn_shape", Array(3) { t("shape$it") }, shape) {
                 prefs.edit().putInt("shape", it).apply()
                 recreate()
@@ -167,11 +167,11 @@ class SettingsActivity : Activity() {
         }
 
         c = card()
-        switchItem(c, "▦", t("grid_view"), t("grid_desc"), prefs.getBoolean("grid", true)) {
+        switchItem(c, "grid", t("grid_view"), t("grid_desc"), prefs.getBoolean("grid", true)) {
             prefs.edit().putBoolean("grid", it).apply()
         }
         val cols = Th.cols(this)
-        item(c, "🔢", t("grid_cols"), "$cols", accent, null) {
+        item(c, "columns", t("grid_cols"), "$cols", accent, null) {
             choose("grid_cols", arrayOf("2", "3", "4"), cols - 2) {
                 prefs.edit().putInt("cols", it + 2).apply()
                 recreate()
@@ -196,7 +196,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun chevron(): View = TextView(this).apply {
-        text = "›"; textSize = 26f; setTextColor(Th.sub(context))
+        text = Ic.icon("next", Th.sub(context), 20)
     }
 
     private fun item(card: LinearLayout, emoji: String, title: String, sub: String?, subCol: Int?, right: View?, click: () -> Unit) {
@@ -212,7 +212,7 @@ class SettingsActivity : Activity() {
             isClickable = true; setOnClickListener { click() }
         }
         r.addView(TextView(this).apply {
-            text = emoji; textSize = 18f; gravity = Gravity.CENTER
+            text = Ic.icon(emoji, accent, 22); textSize = 18f; gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent)))
