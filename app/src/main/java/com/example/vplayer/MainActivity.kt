@@ -148,6 +148,19 @@ class MainActivity : Activity() {
         lockBtn = topIconBtn("unlock") { toggleScreenLock(true) }
         rotBtn = topIconBtn("rotate") { toggleManualRotation() }
         topFav = topIconBtn("heart") { toggleFav() }
+        val reelSwitch = ReelSwitch(this, reel())
+        reelSwitch.contentDescription = t("reel_mode")
+        reelSwitch.setOnClickListener {
+            val on = !reel()
+            prefs.edit().putBoolean("reel", on).apply()
+            reelSwitch.set(on)
+            resetReel()
+            applyReel()
+            preloadFrames()
+            show(t("reel_mode") + if (on) " ✓" else " ✕")
+        }
+        topIcons.gravity = Gravity.CENTER_VERTICAL
+        topIcons.addView(reelSwitch, LinearLayout.LayoutParams(dp(64), dp(40)).apply { rightMargin = dp(4) })
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("info") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
@@ -170,6 +183,12 @@ class MainActivity : Activity() {
             leftMargin = dp(14)
         })
 
+        // Older builds saved the rotate button as a permanent setting
+        if (!prefs.getBoolean("rot_fixed", false)) {
+            val e = prefs.edit().putBoolean("rot_fixed", true)
+            if (prefs.getInt("rot", 0) == 2) e.putInt("rot", 1)
+            e.apply()
+        }
         resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
         val icon = topIconBtn("aspect") {}
         aspectBtn = icon
@@ -207,7 +226,7 @@ class MainActivity : Activity() {
         })
 
         setContentView(root)
-        applyRotation(this)
+        applyPlayerRotation()
         applyBrightness(this)
         setupGestures()
         backCb = installBack(this) { handleBack() }
@@ -239,7 +258,7 @@ class MainActivity : Activity() {
             show(t("locked"))
         } else {
             unlockOverlayBtn.visibility = View.GONE
-            applyRotation(this)
+            applyPlayerRotation()
             playerView.showController()
             topIcons.visibility = if (!isPipNow()) View.VISIBLE else View.GONE
             applyReel()
@@ -247,12 +266,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private var manualRot = 0
+
+    private fun applyPlayerRotation() {
+        when (manualRot) {
+            1 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            2 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> applyRotation(this)
+        }
+    }
+
     private fun toggleManualRotation() {
-        val cur = prefs.getInt("rot", 0)
-        val next = if (cur == 2) 1 else 2
-        prefs.edit().putInt("rot", next).apply()
-        applyRotation(this)
-        show(t(if (next == 2) "rot_landscape" else "rot_portrait"))
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        manualRot = if (landscape) 1 else 2
+        applyPlayerRotation()
+        show(t(if (manualRot == 2) "rot_landscape" else "rot_portrait"))
     }
 
     private fun applyZoom() {
@@ -279,7 +307,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         applyBrightness(this)
-        if (screenLocked) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED else applyRotation(this)
+        if (screenLocked) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED else applyPlayerRotation()
         applyReel()
     }
 
@@ -878,6 +906,8 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        manualRot = 0
+        applyPlayerRotation()
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 101 && resultCode == RESULT_OK) {
             external = false
@@ -1103,5 +1133,40 @@ class MainActivity : Activity() {
             }
             true
         }
+    }
+}
+
+private class ReelSwitch(ctx: android.content.Context, private var on: Boolean) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val icon = Ic.drawable(resources, "reel", 20, 0xFF111111.toInt())
+    private var pos = if (on) 1f else 0f
+
+    init { isClickable = true }
+
+    fun set(value: Boolean) {
+        on = value
+        android.animation.ValueAnimator.ofFloat(pos, if (value) 1f else 0f).apply {
+            duration = 160
+            addUpdateListener { pos = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val h = 30 * d
+        val top = (height - h) / 2f
+        val left = 4 * d
+        val right = width - 4 * d
+        paint.color = if (on) 0xFF2979FF.toInt() else 0x99666666.toInt()
+        c.drawRoundRect(left, top, right, top + h, h / 2, h / 2, paint)
+        val r = h / 2 - 2 * d
+        val cx = left + h / 2 + (right - left - h) * pos
+        val cy = height / 2f
+        paint.color = Color.WHITE
+        c.drawCircle(cx, cy, r, paint)
+        val half = (10 * d).toInt()
+        icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
+        icon.draw(c)
     }
 }
