@@ -1,5 +1,8 @@
 package com.example.vplayer
 
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.ColorDrawable
+import android.content.res.ColorStateList
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -109,28 +112,14 @@ fun barBtn(ctx: Context, icon: String, label: String, action: () -> Unit): Butto
     val d = ctx.resources.displayMetrics.density
     fun dp(v: Int) = (v * d).toInt()
     val b = Button(ctx)
-    val sp = SpannableString("$icon $label")
-    sp.setSpan(RelativeSizeSpan(0.95f), 0, icon.length, 0)
-    b.text = sp
+    b.text = Ic.icon(icon, Color.WHITE, 26)
+    b.contentDescription = label
     b.setAllCaps(false)
-    b.typeface = Typeface.DEFAULT_BOLD
-    b.setTextColor(Color.WHITE)
-    b.maxLines = 1
     b.minWidth = 0; b.minimumWidth = 0; b.minHeight = 0; b.minimumHeight = 0
-    b.setPadding(dp(4), dp(15), dp(4), dp(15))
+    b.setPadding(dp(4), dp(12), dp(4), dp(12))
     b.stateListAnimator = null
-    if (Build.VERSION.SDK_INT >= 26) {
-        b.setAutoSizeTextTypeUniformWithConfiguration(14, 19, 1, TypedValue.COMPLEX_UNIT_SP)
-    } else {
-        b.textSize = 15.5f
-    }
-    val ac = Th.accent(ctx)
-    val bg = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(ac, Th.darken(ac, 0.78f)))
-    bg.cornerRadius = dp(Th.radiusDp(ctx)).toFloat()
-    b.background = bg
-    val lp = LinearLayout.LayoutParams(0, -2, 1f)
-    lp.setMargins(dp(3), 0, dp(3), 0)
-    b.layoutParams = lp
+    b.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), ColorDrawable(0xFF1C1C1E.toInt()), null)
+    b.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     b.setOnClickListener { action() }
     return b
 }
@@ -145,10 +134,10 @@ fun buildBar(
     val bar = LinearLayout(act)
     bar.orientation = LinearLayout.HORIZONTAL
     bar.gravity = Gravity.CENTER
-    bar.addView(barBtn(act, "🖼", tr(act, "gallery"), onVideo))
-    bar.addView(barBtn(act, "🎵", tr(act, "audio"), onAudio))
-    bar.addView(barBtn(act, "📋", tr(act, "playlist"), onPlaylist))
-    bar.addView(barBtn(act, "📂", tr(act, "file"), onFile))
+    bar.addView(barBtn(act, "gallery", tr(act, "gallery"), onVideo))
+    bar.addView(barBtn(act, "music", tr(act, "audio"), onAudio))
+    bar.addView(barBtn(act, "list", tr(act, "playlist"), onPlaylist))
+    bar.addView(barBtn(act, "folder", tr(act, "file"), onFile))
     return bar
 }
 
