@@ -18,6 +18,7 @@ object Ic {
         "next" to "M9 5L16 12L9 19",
         "video" to "M4 5H20Q21 5 21 6V18Q21 19 20 19H4Q3 19 3 18V6Q3 5 4 5Z M10 9L15 12L10 15Z",
         "settings" to "M4 7H10 M14 7H20 M10 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17H8 M12 17H20 M8 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        "info" to "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 11V17 M12 7.5h.1",
         "add" to "M12 5V19 M5 12H19",
         "heart" to "M12 20C7 16 3 13 3 8.5C3 6 5 4 7.5 4C9.5 4 11 5 12 7C13 5 14.5 4 16.5 4C19 4 21 6 21 8.5C21 13 17 16 12 20Z",
         "share" to "M12 15V4 M8 8L12 4L16 8 M5 12V19H19V12",
@@ -45,7 +46,7 @@ object Ic {
 
     fun icon(name: String, color: Int = Color.WHITE, sizeDp: Int = 24, filled: Boolean = false): CharSequence {
         val s = SpannableString(" ")
-        s.setSpan(IconSpan(paths.getValue(name), color, sizeDp, filled), 0, 1, 0)
+        s.setSpan(IconSpan(paths[name] ?: paths.getValue("close"), color, sizeDp, filled), 0, 1, 0)
         return s
     }
 
