@@ -1,0 +1,102 @@
+name: Import Source ZIP and Build APK
+
+on:
+  push:
+    branches:
+      - testing-v1.1.0
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout testing branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Find and extract uploaded project ZIP
+        id: extract
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_FILE="$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)"
+          if [[ -z "${ZIP_FILE}" ]]; then
+            echo "No ZIP file found in the repository root. Upload the project ZIP to the root of this branch."
+            exit 1
+          fi
+          mkdir -p /tmp/ur-player-import
+          unzip -q "$ZIP_FILE" -d /tmp/ur-player-import
+          PROJECT_SETTINGS="$(find /tmp/ur-player-import -maxdepth 4 -type f -name settings.gradle.kts -print -quit)"
+          if [[ -z "${PROJECT_SETTINGS}" ]]; then
+            echo "Could not find settings.gradle.kts inside the uploaded ZIP."
+            exit 1
+          fi
+          PROJECT_ROOT="$(dirname "$PROJECT_SETTINGS")"
+          echo "project_root=$PROJECT_ROOT" >> "$GITHUB_OUTPUT"
+          echo "zip_file=$ZIP_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Replace repository source with ZIP contents
+        shell: bash
+        env:
+          PROJECT_ROOT: ${{ steps.extract.outputs.project_root }}
+          ZIP_FILE: ${{ steps.extract.outputs.zip_file }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y rsync
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/workflows/import-source-zip.yml' \
+            "$PROJECT_ROOT/" ./
+          rm -f "$ZIP_FILE"
+          # This workflow performs the build itself; remove the old duplicate build workflow.
+          rm -f .github/workflows/build.yml
+
+      - name: Commit imported source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+          else
+            git commit -m "Import updated UR Player source"
+            git push
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          mkdir -p release-output
+          cp app/build/outputs/apk/debug/app-debug.apk release-output/UR-Player-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UR-Player-debug
+          path: release-output/UR-Player-debug.apk
+          if-no-files-found: error
