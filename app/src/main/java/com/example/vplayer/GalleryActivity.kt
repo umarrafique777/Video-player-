@@ -192,18 +192,6 @@ class GalleryActivity : Activity() {
         top.addView(backBtn)
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (exitOnRoot || standalone) {
-            top.addView(iconBtn("video", 24f) {
-                if (standalone) {
-                    startActivity(Intent(this, MainActivity::class.java).putExtra("fromHolder", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                } else {
-                    PlaylistHolder.uris = emptyList()
-                    PlaylistHolder.names = emptyList()
-                    setResult(RESULT_OK, Intent().putExtra("resumeSaved", true))
-                }
-                finish()
-            })
-        }
         top.addView(iconBtn("settings", 24f) { startActivity(Intent(this, SettingsActivity::class.java)) })
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 32f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), dp(20), dp(10)) }
@@ -243,6 +231,18 @@ class GalleryActivity : Activity() {
             setPadding(dp(8), dp(8), dp(8), dp(14))
         }
         root.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        if (exitOnRoot || standalone) {
+            bar.addView(barBtn(this, "video", t("video_gallery")) {
+                if (standalone) {
+                    startActivity(Intent(this, MainActivity::class.java).putExtra("fromHolder", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                } else {
+                    PlaylistHolder.uris = emptyList()
+                    PlaylistHolder.names = emptyList()
+                    setResult(RESULT_OK, Intent().putExtra("resumeSaved", true))
+                }
+                finish()
+            })
+        }
 
         pickBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(14)); visibility = View.GONE
