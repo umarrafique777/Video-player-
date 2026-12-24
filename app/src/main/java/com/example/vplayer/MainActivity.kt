@@ -136,18 +136,18 @@ class MainActivity : Activity() {
         reelCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE
         }
-        favBtn = reelBtn("🤍") { toggleFav() }
-        reelCol.addView(reelBtn("➕") { showAddToPlaylist() })
+        favBtn = reelBtn("heart") { toggleFav() }
+        reelCol.addView(reelBtn("add") { showAddToPlaylist() })
         reelCol.addView(favBtn)
-        reelCol.addView(reelBtn("📤") { shareCur() })
+        reelCol.addView(reelBtn("share") { shareCur() })
         root.addView(reelCol, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
             setMargins(0, 0, dp(10), dp(170))
         })
 
         topIcons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE }
-        lockBtn = topIconBtn("🔓") { toggleScreenLock(true) }
-        rotBtn = topIconBtn("🔄") { toggleManualRotation() }
-        topFav = topIconBtn("🤍") { toggleFav() }
+        lockBtn = topIconBtn("unlock") { toggleScreenLock(true) }
+        rotBtn = topIconBtn("rotate") { toggleManualRotation() }
+        topFav = topIconBtn("heart") { toggleFav() }
         topIcons.addView(lockBtn)
         topIcons.addView(rotBtn)
         topIcons.addView(topFav)
@@ -157,7 +157,7 @@ class MainActivity : Activity() {
         })
 
         unlockOverlayBtn = TextView(this).apply {
-            text = "🔒"
+            text = Ic.icon("lock")
             textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -282,7 +282,7 @@ class MainActivity : Activity() {
     private fun reel(): Boolean = prefs.getBoolean("reel", false)
 
     private fun reelBtn(label: String, action: () -> Unit): TextView = TextView(this).apply {
-        text = label; textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+        text = Ic.icon(label); textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000) }
         setOnClickListener { action() }
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(10) }
@@ -303,7 +303,7 @@ class MainActivity : Activity() {
     private fun isPipNow() = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
 
     private fun topIconBtn(label: String, action: () -> Unit): TextView = TextView(this).apply {
-        text = label; textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+        text = Ic.icon(label); textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
         setShadowLayer(6f, 0f, 0f, Color.BLACK); setPadding(dp(10), dp(8), dp(10), dp(8))
         setOnClickListener { action() }
     }
@@ -362,7 +362,7 @@ class MainActivity : Activity() {
     private fun refreshFav() {
         val e = curEntry()
         val isFav = e != null && Playlists.get(this, favName).any { it.uri == e.uri }
-        val ic = if (isFav) "❤️" else "🤍"
+        val ic = Ic.icon("heart", if (isFav) 0xFFFF3B5C.toInt() else Color.WHITE, filled = isFav)
         favBtn.text = ic; topFav.text = ic
     }
 
@@ -383,7 +383,7 @@ class MainActivity : Activity() {
     private fun showAddToPlaylist() {
         val e = curEntry() ?: return
         val names = Playlists.names(this)
-        val items = names.toTypedArray() + ("➕ " + t("new_pl"))
+        val items = names.toTypedArray() + ("+ " + t("new_pl"))
         AlertDialog.Builder(this).setTitle(t("add_to_pl")).setItems(items) { _, w ->
             if (w < names.size) addToPlaylist(names[w], e) else askNewPlaylistAndAdd(e)
         }.show()
@@ -686,7 +686,7 @@ class MainActivity : Activity() {
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
                         prefs.getInt("end", 1) == 0 && c.hasNextMediaItem()
-                    ) show("⏳ ${t("next_in")} 1.2s")
+                    ) show("${t("next_in")} 1.2s")
                 }
                 override fun onVideoSizeChanged(videoSize: VideoSize) { applyForced(); playerView.post { applyForced() } }
                 override fun onRenderedFirstFrame() {
@@ -1032,7 +1032,7 @@ class MainActivity : Activity() {
                 val c = controller ?: return
                 if (!c.isPlaying || reelBusy) return
                 fast = true; c.setPlaybackSpeed(2f)
-                main.removeCallbacks(hideHud); hud.text = "⏩ 2x"; hud.visibility = View.VISIBLE
+                main.removeCallbacks(hideHud); hud.text = "2x"; hud.visibility = View.VISIBLE
             }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
                 if (screenLocked || e1 == null || fast || reelBusy) return false
