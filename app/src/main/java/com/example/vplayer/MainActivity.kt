@@ -149,6 +149,8 @@ class MainActivity : Activity() {
         rotBtn = topIconBtn("rotate") { toggleManualRotation() }
         topFav = topIconBtn("heart") { toggleFav() }
         val reelSwitch = ReelSwitch(this, reel())
+        reelToggle = reelSwitch
+        topIcons.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Color.WHITE); textSize = 14f; maxLines = 1 })
         reelSwitch.contentDescription = t("reel_mode")
         reelSwitch.setOnClickListener {
             val on = !reel()
@@ -160,7 +162,7 @@ class MainActivity : Activity() {
             show(t("reel_mode") + if (on) " ✓" else " ✕")
         }
         topIcons.gravity = Gravity.CENTER_VERTICAL
-        topIcons.addView(reelSwitch, LinearLayout.LayoutParams(dp(64), dp(40)).apply { rightMargin = dp(4) })
+        topIcons.addView(reelSwitch, LinearLayout.LayoutParams(dp(52), dp(40)).apply { leftMargin = dp(6); rightMargin = dp(4) })
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("info") { showInfo() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
@@ -267,6 +269,7 @@ class MainActivity : Activity() {
     }
 
     private var manualRot = 0
+    private var reelToggle: ReelSwitch? = null
 
     private fun applyPlayerRotation() {
         when (manualRot) {
@@ -322,6 +325,7 @@ class MainActivity : Activity() {
 
     private fun applyReel() {
         val r = reel()
+        reelToggle?.set(r)
         playerView.setShowNextButton(!r)
         playerView.setShowPreviousButton(!r)
         playerView.setShowRewindButton(!r)
@@ -1133,40 +1137,5 @@ class MainActivity : Activity() {
             }
             true
         }
-    }
-}
-
-private class ReelSwitch(ctx: android.content.Context, private var on: Boolean) : View(ctx) {
-    private val d = resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val icon = Ic.drawable(resources, "reel", 20, 0xFF111111.toInt())
-    private var pos = if (on) 1f else 0f
-
-    init { isClickable = true }
-
-    fun set(value: Boolean) {
-        on = value
-        android.animation.ValueAnimator.ofFloat(pos, if (value) 1f else 0f).apply {
-            duration = 160
-            addUpdateListener { pos = it.animatedValue as Float; invalidate() }
-            start()
-        }
-    }
-
-    override fun onDraw(c: android.graphics.Canvas) {
-        val h = 30 * d
-        val top = (height - h) / 2f
-        val left = 4 * d
-        val right = width - 4 * d
-        paint.color = if (on) 0xFF2979FF.toInt() else 0x99666666.toInt()
-        c.drawRoundRect(left, top, right, top + h, h / 2, h / 2, paint)
-        val r = h / 2 - 2 * d
-        val cx = left + h / 2 + (right - left - h) * pos
-        val cy = height / 2f
-        paint.color = Color.WHITE
-        c.drawCircle(cx, cy, r, paint)
-        val half = (10 * d).toInt()
-        icon.setBounds((cx - half).toInt(), (cy - half).toInt(), (cx + half).toInt(), (cy + half).toInt())
-        icon.draw(c)
     }
 }
