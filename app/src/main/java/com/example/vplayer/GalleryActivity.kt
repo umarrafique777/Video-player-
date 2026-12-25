@@ -85,6 +85,7 @@ class GalleryActivity : Activity() {
     private val pool = Executors.newFixedThreadPool(3)
     private val loader = Executors.newSingleThreadExecutor()
     private var loadGen = 0
+    private lateinit var reelSwitch: ReelSwitch
     private val thumbs = object : android.util.LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8192).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
@@ -193,6 +194,16 @@ class GalleryActivity : Activity() {
         top.addView(backBtn)
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Th.fg(context)); textSize = 14f; maxLines = 1 })
+        reelSwitch = ReelSwitch(this, prefs.getBoolean("reel", false)).apply {
+            contentDescription = t("reel_short")
+            setOnClickListener {
+                val on = !prefs.getBoolean("reel", false)
+                prefs.edit().putBoolean("reel", on).apply()
+                set(on)
+            }
+        }
+        top.addView(reelSwitch, LinearLayout.LayoutParams(dp(52), dp(40)).apply { leftMargin = dp(6); rightMargin = dp(4) })
         top.addView(iconBtn("settings", 24f) { startActivity(Intent(this, SettingsActivity::class.java)) })
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 32f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), dp(20), dp(10)) }
@@ -250,6 +261,7 @@ class GalleryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        reelSwitch.set(prefs.getBoolean("reel", false))
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; applyBrightness(this)
         if (Th.sig(this) != sigAtStart) { recreate(); return }
         if (!loaded && !plMode && hasPerm()) load()
