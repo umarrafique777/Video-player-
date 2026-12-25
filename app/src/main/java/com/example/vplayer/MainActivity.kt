@@ -150,7 +150,7 @@ class MainActivity : Activity() {
         topFav = topIconBtn("heart") { toggleFav() }
         val reelSwitch = ReelSwitch(this, reel())
         reelToggle = reelSwitch
-        topIcons.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Color.WHITE); textSize = 14f; maxLines = 1 })
+        topIcons.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Color.WHITE); textSize = 13f; maxLines = 1; isAllCaps = true; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         reelSwitch.contentDescription = t("reel_mode")
         reelSwitch.setOnClickListener {
             val on = !reel()
