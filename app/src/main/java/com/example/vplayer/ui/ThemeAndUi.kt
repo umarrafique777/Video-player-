@@ -142,7 +142,7 @@ fun buildBar(
 }
 
 fun applyRotation(act: Activity) {
-    val rot = act.getSharedPreferences(AppKeys.PREFS_MAIN, Context.MODE_PRIVATE).getInt("rot", 0)
+    val rot = act.getSharedPreferences(AppKeys.PREFS_MAIN, Context.MODE_PRIVATE).getInt("rot", 1)
     act.requestedOrientation = when (rot) {
         1 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
