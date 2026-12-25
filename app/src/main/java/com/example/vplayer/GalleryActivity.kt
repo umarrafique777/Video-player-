@@ -87,6 +87,14 @@ class GalleryActivity : Activity() {
     private var loadGen = 0
     private var selecting = false
     private val selected = LinkedHashSet<Long>()
+    private var dragAnchor = -1
+    private var dragLast = -1
+    private var dragOn = true
+    private var dragBase: Set<Long> = emptySet()
+    private var dragX = 0f
+    private var dragY = 0f
+    private var dragSpeed = 0
+    private var dragStarted = false
     private var waitingIds: List<Long> = emptyList()
     private var waitingFolder = ""
     private lateinit var topNormal: LinearLayout
@@ -347,6 +355,7 @@ class GalleryActivity : Activity() {
         })
         gv.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_DOWN) { pinching = false; factor = 1f }
+            if (dragAnchor >= 0) return@setOnTouchListener dragTouch(gv, e)
             det.onTouchEvent(e)
             if (e.pointerCount > 1 && !pinching) {
                 pinching = true
@@ -379,6 +388,7 @@ class GalleryActivity : Activity() {
     }
 
     private fun deliver() {
+        prefs.edit().putBoolean("fromAll", showingAllVideos).apply()
         if (standalone) {
             if (PipState.active) playViaService()
             else {
@@ -454,6 +464,7 @@ class GalleryActivity : Activity() {
                 if (current != null && all.none { it.bucket == current }) current = null
                 val cur = current
                 if (showingAllVideos) showAllVideos() else if (cur != null) showItems(cur) else showFolders()
+                focusPlayed()
             }
         }
     }
@@ -655,7 +666,7 @@ class GalleryActivity : Activity() {
 
     private fun onRowLong(r: Row) {
         if (pickFor != null) return
-        if (!plMode) { if (!r.isAllVideos) startSelect(r); return }
+        if (!plMode) { if (!r.isAllVideos) { startSelect(r); beginDrag(r) }; return }
         val p = r.pl ?: return
         if (r.idx < 0) AlertDialog.Builder(this).setTitle(p).setItems(arrayOf(t("play_all"), t("rename"), t("delete"))) { _, w ->
             when (w) { 0 -> playPlaylist(p, 0); 1 -> askRename(p); 2 -> askDelete(p) }
@@ -663,6 +674,103 @@ class GalleryActivity : Activity() {
         else AlertDialog.Builder(this).setTitle(r.title).setItems(arrayOf(t("remove"))) { _, _ ->
             Playlists.removeAt(this, p, r.idx); saveScroll(); showPlaylistItems(p)
         }.show()
+    }
+
+    private var focusDone = false
+
+    private fun focusPlayed() {
+        if (focusDone || pickFor != null) return
+        focusDone = true
+        val id = intent.getStringExtra("focus")?.let { Uri.parse(it).lastPathSegment?.toLongOrNull() } ?: return
+        val item = all.firstOrNull { it.id == id } ?: return
+        if (prefs.getBoolean("fromAll", false)) showAllVideos() else showItems(item.bucket)
+        val index = rows.indexOfFirst { it.item?.id == id }
+        val gv = listV as? GridView ?: return
+        if (index < 0) return
+        gv.post {
+            gv.setSelection(index)
+            if (intent.getBooleanExtra("shrink", false)) gv.post { shrinkInto(gv, index) }
+        }
+    }
+
+    /** The full screen picture shrinks into the video's tile. */
+    private fun shrinkInto(gv: GridView, index: Int) {
+        val cell = gv.getChildAt(index - gv.firstVisiblePosition) as? ViewGroup ?: return
+        val picture = cell.getChildAt(0) as? ImageView ?: return
+        val screen = window.decorView as ViewGroup
+        screen.postDelayed({
+            val drawable = picture.drawable ?: return@postDelayed
+            if (isFinishing || isDestroyed || screen.width == 0) return@postDelayed
+            val overlay = ImageView(this).apply {
+                setImageDrawable(drawable.constantState?.newDrawable() ?: drawable)
+                scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.BLACK)
+            }
+            screen.addView(overlay, ViewGroup.LayoutParams(-1, -1))
+            val at = IntArray(2); picture.getLocationInWindow(at)
+            overlay.pivotX = 0f; overlay.pivotY = 0f
+            overlay.animate()
+                .x(at[0].toFloat()).y(at[1].toFloat())
+                .scaleX(picture.width.toFloat() / screen.width).scaleY(picture.height.toFloat() / screen.height)
+                .setDuration(280).setInterpolator(android.view.animation.DecelerateInterpolator())
+                .withEndAction { screen.removeView(overlay) }.start()
+        }, 90L)
+    }
+
+    private fun beginDrag(r: Row) {
+        if (listV !is GridView) return
+        dragAnchor = rows.indexOf(r); dragLast = dragAnchor; dragStarted = false
+        dragOn = isChosen(r); dragBase = HashSet(selected)
+    }
+
+    private val autoScroll = object : Runnable {
+        override fun run() {
+            val gv = listV as? GridView ?: return
+            if (dragAnchor < 0 || dragSpeed == 0) return
+            gv.scrollListBy(dragSpeed)
+            applyDrag(gv)
+            gv.postDelayed(this, 16L)
+        }
+    }
+
+    private fun dragTouch(gv: GridView, e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { endDrag(gv); return false }
+            MotionEvent.ACTION_MOVE -> {
+                if (!dragStarted) {
+                    dragStarted = true
+                    val cancel = MotionEvent.obtain(e)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    gv.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                dragX = e.x; dragY = e.y
+                val edge = dp(80)
+                val wasStill = dragSpeed == 0
+                dragSpeed = if (dragY > gv.height - edge) dp(12) else if (dragY < edge) -dp(12) else 0
+                if (wasStill && dragSpeed != 0) gv.post(autoScroll)
+                applyDrag(gv)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endDrag(gv)
+        }
+        return true
+    }
+
+    private fun endDrag(gv: GridView) {
+        dragAnchor = -1; dragSpeed = 0
+        gv.removeCallbacks(autoScroll)
+    }
+
+    private fun applyDrag(gv: GridView) {
+        val pos = gv.pointToPosition(dragX.toInt(), dragY.toInt())
+        if (pos < 0 || pos == dragLast || !selecting) return
+        dragLast = pos
+        selected.clear(); selected.addAll(dragBase)
+        for (i in minOf(dragAnchor, pos)..maxOf(dragAnchor, pos)) {
+            val row = rows.getOrNull(i) ?: continue
+            if (row.isAllVideos) continue
+            if (dragOn) selected.addAll(idsOf(row)) else selected.removeAll(idsOf(row).toSet())
+        }
+        refreshSelection()
     }
 
     // Multi-select: long press a video or folder
@@ -681,6 +789,7 @@ class GalleryActivity : Activity() {
     private fun startSelect(r: Row) {
         if (selecting) { toggleSelect(r); return }
         selecting = true; selected.clear()
+        topSelect.minimumHeight = topNormal.height   // keep the grid still under the finger
         topNormal.visibility = View.GONE; topSelect.visibility = View.VISIBLE
         bar.visibility = View.GONE; selectBar.visibility = View.VISIBLE
         toggleSelect(r)
