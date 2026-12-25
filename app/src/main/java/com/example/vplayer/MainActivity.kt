@@ -165,6 +165,7 @@ class MainActivity : Activity() {
         topIcons.addView(reelSwitch, LinearLayout.LayoutParams(dp(52), dp(40)).apply { leftMargin = dp(6); rightMargin = dp(4) })
         topIcons.addView(topFav)
         topIcons.addView(topIconBtn("info") { showInfo() })
+        topIcons.addView(topIconBtn("more") { showFileMenu() })
         root.addView(topIcons, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply {
             setMargins(0, dp(6), dp(6), 0)
         })
@@ -189,6 +190,12 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("rot_fixed", false)) {
             val e = prefs.edit().putBoolean("rot_fixed", true)
             if (prefs.getInt("rot", 0) == 2) e.putInt("rot", 1)
+            e.apply()
+        }
+        // Portrait is the default; Auto rotate can still be chosen in Settings
+        if (!prefs.getBoolean("rot_portrait", false)) {
+            val e = prefs.edit().putBoolean("rot_portrait", true)
+            if (prefs.getInt("rot", 0) == 0) e.putInt("rot", 1)
             e.apply()
         }
         resizeIdx = prefs.getInt("resize", 0).coerceIn(0, 5)
@@ -270,6 +277,12 @@ class MainActivity : Activity() {
 
     private var manualRot = 0
     private var reelToggle: ReelSwitch? = null
+
+    private fun resetManualRotation() {
+        if (manualRot == 0) return
+        manualRot = 0
+        applyPlayerRotation()
+    }
 
     private fun applyPlayerRotation() {
         when (manualRot) {
@@ -673,9 +686,131 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
 
+    // File actions for the video that is playing
+    private var fileTarget: Uri? = null
+    private var fileFolder = ""
+    private var pendingRemove: Uri? = null
+
+    private fun currentUri(): Uri? = controller?.currentMediaItem?.localConfiguration?.uri
+
+    private fun showFileMenu() {
+        val u = currentUri() ?: return
+        val id = u.lastPathSegment?.toLongOrNull()
+        val inLibrary = u.authority == MediaStore.AUTHORITY && id != null
+        val labels = if (inLibrary) arrayOf(t("share"), t("copy_to"), t("move_to"), t("delete")) else arrayOf(t("share"))
+        AlertDialog.Builder(this).setItems(labels) { _, w ->
+            when (w) {
+                0 -> shareFile(u)
+                1 -> chooseTarget(u, false)
+                2 -> chooseTarget(u, true)
+                3 -> deleteFile(u)
+            }
+        }.show()
+    }
+
+    private fun shareFile(u: Uri) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = contentResolver.getType(u) ?: "video/*"
+            putExtra(Intent.EXTRA_STREAM, u)
+            clipData = android.content.ClipData.newRawUri("", u)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try { startActivity(Intent.createChooser(send, t("share"))) } catch (_: Exception) {}
+    }
+
+    private fun isAudioUri(u: Uri) = u.pathSegments.contains("audio")
+
+    private fun canWrite(): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) return true
+        val p = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) return true
+        requestPermissions(arrayOf(p), 9)
+        return false
+    }
+
+    private fun deleteFile(u: Uri) {
+        if (!canWrite()) return
+        fileTarget = u
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val request = MediaStore.createDeleteRequest(contentResolver, listOf(u))
+                startIntentSenderForResult(request.intentSender, 301, null, 0, 0, 0)
+            } catch (_: Exception) { show(t("failed_n")) }
+            return
+        }
+        AlertDialog.Builder(this).setMessage("${t("delete")}?")
+            .setPositiveButton(t("delete")) { _, _ ->
+                val id = u.lastPathSegment!!.toLong()
+                if (FileOps.delete(applicationContext, isAudioUri(u), listOf(id)) == 1) removeFromPlayer(u)
+                else show(t("failed_n"))
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+
+    private fun chooseTarget(u: Uri, move: Boolean) {
+        if ((Build.VERSION.SDK_INT < 29 || move) && !canWrite()) return
+        val audio = isAudioUri(u)
+        val folders = FileOps.folders(this, audio)
+        val labels = arrayOf("+ " + t("new_folder")) + folders.map { it.trimEnd('/').removePrefix("/storage/emulated/0/") }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(t(if (move) "move_to" else "copy_to")).setItems(labels) { _, w ->
+            if (w > 0) startFileTransfer(u, folders[w - 1], move)
+            else {
+                val input = android.widget.EditText(this).apply { setSingleLine(true) }
+                AlertDialog.Builder(this).setTitle(t("new_folder")).setView(input)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        val name = input.text.toString().trim()
+                        if (name.isNotEmpty()) startFileTransfer(u, FileOps.newFolder(audio, name), move)
+                    }
+                    .setNegativeButton(t("cancel"), null).show()
+            }
+        }.show()
+    }
+
+    private fun startFileTransfer(u: Uri, folder: String, move: Boolean) {
+        if (move && Build.VERSION.SDK_INT >= 30) {
+            fileTarget = u; fileFolder = folder
+            try {
+                val request = MediaStore.createWriteRequest(contentResolver, listOf(u))
+                startIntentSenderForResult(request.intentSender, 302, null, 0, 0, 0)
+            } catch (_: Exception) { show(t("failed_n")) }
+            return
+        }
+        transferFile(u, folder, move)
+    }
+
+    private fun transferFile(u: Uri?, folder: String, move: Boolean) {
+        val id = u?.lastPathSegment?.toLongOrNull() ?: return
+        val audio = isAudioUri(u)
+        show(t("wait"))
+        Thread {
+            val ok = FileOps.transfer(applicationContext, audio, listOf(id), folder, move) == 1
+            main.post { if (!isFinishing && !isDestroyed) show(t(if (ok) "done_n" else "failed_n")) }
+        }.start()
+    }
+
+    private fun removeFromPlayer(u: Uri?) {
+        pendingRemove = u
+        applyPendingRemove()
+    }
+
+    private fun applyPendingRemove() {
+        val u = pendingRemove ?: return
+        val c = controller ?: return
+        pendingRemove = null
+        for (i in c.mediaItemCount - 1 downTo 0) {
+            if (c.getMediaItemAt(i).localConfiguration?.uri == u) c.removeMediaItem(i)
+        }
+        if (c.mediaItemCount == 0) {
+            c.stop()
+            openGallery(lastKind(), true)
+        }
+    }
+
+    // 2) back from the player lands on the video that was playing
     private fun openGallery(kind: String, exitOnRoot: Boolean) {
         startActivityForResult(
-            Intent(this, GalleryActivity::class.java).putExtra("kind", kind).putExtra("exitOnRoot", exitOnRoot), 101
+            Intent(this, GalleryActivity::class.java).putExtra("kind", kind).putExtra("exitOnRoot", exitOnRoot)
+                .putExtra("focus", currentUri()?.toString()).putExtra("shrink", true), 101
         )
     }
 
@@ -685,6 +820,7 @@ class MainActivity : Activity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        resetManualRotation()
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("fromHolder", false)) {
@@ -709,6 +845,7 @@ class MainActivity : Activity() {
             val c = try { f.get() } catch (_: Exception) { return@addListener }
             controller = c
             playerView.player = c
+            main.post { applyPendingRemove() }
             val l = object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     keepOn(isPlaying)
@@ -718,6 +855,7 @@ class MainActivity : Activity() {
                     resetZoom()
                     refreshFav()
                     preloadFrames()
+                    if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) resetManualRotation()
                 }
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
@@ -768,8 +906,9 @@ class MainActivity : Activity() {
     }
 
     private fun openGalleryStandalone() {
+        resetManualRotation()
         val i = Intent(this, GalleryActivity::class.java)
-            .putExtra("kind", lastKind()).putExtra("standalone", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("kind", lastKind()).putExtra("standalone", true).putExtra("focus", currentUri()?.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try { startActivity(i, android.app.ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()) }
         catch (_: Exception) { startActivity(i) }
     }
@@ -910,9 +1049,16 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        manualRot = 0
-        applyPlayerRotation()
+        if (requestCode == 101) resetManualRotation()
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 301) {
+            if (resultCode == RESULT_OK) removeFromPlayer(fileTarget)
+            return
+        }
+        if (requestCode == 302) {
+            if (resultCode == RESULT_OK) transferFile(fileTarget, fileFolder, true)
+            return
+        }
         if (requestCode == 101 && resultCode == RESULT_OK) {
             external = false
             val resumeSaved = data?.getBooleanExtra("resumeSaved", false) == true
