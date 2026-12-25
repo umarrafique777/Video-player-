@@ -88,3 +88,33 @@ object Ic {
         }
     }
 }
+
+/** Plain on/off switch for reel mode. */
+class ReelSwitch(ctx: android.content.Context, private var on: Boolean) : android.view.View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var pos = if (on) 1f else 0f
+
+    init { isClickable = true }
+
+    fun set(value: Boolean) {
+        if (value == on) return
+        on = value
+        android.animation.ValueAnimator.ofFloat(pos, if (value) 1f else 0f).apply {
+            duration = 160
+            addUpdateListener { pos = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDraw(c: Canvas) {
+        val h = 24 * d
+        val top = (height - h) / 2f
+        val left = 2 * d
+        val right = width - 2 * d
+        paint.color = if (on) 0xFF2979FF.toInt() else 0xFF777777.toInt()
+        c.drawRoundRect(left, top, right, top + h, h / 2, h / 2, paint)
+        paint.color = Color.WHITE
+        c.drawCircle(left + h / 2 + (right - left - h) * pos, height / 2f, h / 2 - 2 * d, paint)
+    }
+}
