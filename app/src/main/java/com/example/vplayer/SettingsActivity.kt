@@ -101,7 +101,7 @@ class SettingsActivity : Activity() {
                 recreate()
             }
         }
-        val rot = prefs.getInt("rot", 0)
+        val rot = prefs.getInt("rot", 1)
         val rotNames = Array(3) { t(arrayOf("rot_auto", "rot_portrait", "rot_landscape")[it]) }
         item(c, "rotate", t("rotation"), rotNames[rot], accent, null) {
             choose("rotation", rotNames, rot) {
