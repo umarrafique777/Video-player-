@@ -85,6 +85,14 @@ class GalleryActivity : Activity() {
     private val pool = Executors.newFixedThreadPool(3)
     private val loader = Executors.newSingleThreadExecutor()
     private var loadGen = 0
+    private var selecting = false
+    private val selected = LinkedHashSet<Long>()
+    private var waitingIds: List<Long> = emptyList()
+    private var waitingFolder = ""
+    private lateinit var topNormal: LinearLayout
+    private lateinit var topSelect: LinearLayout
+    private lateinit var selectCount: TextView
+    private lateinit var selectBar: LinearLayout
     private lateinit var reelSwitch: ReelSwitch
     private val thumbs = object : android.util.LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8192).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
@@ -111,6 +119,10 @@ class GalleryActivity : Activity() {
             (col.getChildAt(0) as TextView).text = r.title
             (col.getChildAt(1) as TextView).text = r.sub
             loadThumb(iv, r)
+            val on = selecting && isChosen(r)
+            v.setBackgroundColor(if (on) 0x662979FF else 0)
+            iv.alpha = if (on) 0.55f else 1f
+            if (on) (col.getChildAt(0) as TextView).text = "✓ " + r.title
             return v
         }
     }
@@ -194,7 +206,7 @@ class GalleryActivity : Activity() {
         top.addView(backBtn)
         header = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0) }
         top.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Th.fg(context)); textSize = 14f; maxLines = 1 })
+        top.addView(TextView(this).apply { text = t("reel_short"); setTextColor(Th.fg(context)); textSize = 13f; maxLines = 1; isAllCaps = true; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         reelSwitch = ReelSwitch(this, prefs.getBoolean("reel", false)).apply {
             contentDescription = t("reel_short")
             setOnClickListener {
@@ -208,7 +220,16 @@ class GalleryActivity : Activity() {
         topBox.addView(top, LinearLayout.LayoutParams(-1, -2))
         largeTitle = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 32f; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(20), dp(2), dp(20), dp(10)) }
         topBox.addView(largeTitle, LinearLayout.LayoutParams(-1, -2))
+        topNormal = topBox
         root.addView(topBox, LinearLayout.LayoutParams(-1, -2))
+        topSelect = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), dp(10), dp(6), dp(10)); visibility = View.GONE
+        }
+        topSelect.addView(iconBtn("close", 24f) { endSelect() })
+        selectCount = TextView(this).apply { setTextColor(Th.fg(context)); textSize = 20f; setPadding(dp(8), 0, dp(8), 0) }
+        topSelect.addView(selectCount, LinearLayout.LayoutParams(0, -2, 1f))
+        topSelect.addView(iconBtn("all", 24f) { selectAll() })
+        root.addView(topSelect, LinearLayout.LayoutParams(-1, -2))
         refreshHeader()
 
         actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), 0, dp(10), dp(8)); visibility = View.GONE }
@@ -254,6 +275,14 @@ class GalleryActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), dp(14)); visibility = View.GONE
         }
         root.addView(pickBar, LinearLayout.LayoutParams(-1, -2))
+        selectBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(8), dp(8), dp(14)); visibility = View.GONE
+        }
+        selectBar.addView(iconAction("share", t("share")) { shareSelected() })
+        selectBar.addView(iconAction("copy", t("copy_to")) { chooseFolder(false) })
+        selectBar.addView(iconAction("move", t("move_to")) { chooseFolder(true) })
+        selectBar.addView(iconAction("delete", t("delete")) { deleteSelected() })
+        root.addView(selectBar, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
 
         if (plMode) openPlaylistsStart() else if (hasPerm()) load() else requestPermissions(arrayOf(permName()), 7)
@@ -332,6 +361,7 @@ class GalleryActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 8) return
         if (plMode) return
         if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) load() else showDenied()
     }
@@ -381,6 +411,14 @@ class GalleryActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 201) {
+            if (resultCode == RESULT_OK) { endSelect(); reload() }
+            return
+        }
+        if (requestCode == 202) {
+            if (resultCode == RESULT_OK) runTransfer(waitingIds, waitingFolder, true)
+            return
+        }
         if (requestCode == 100 && resultCode == RESULT_OK && data?.data != null) {
             val u = data.data!!
             try { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
@@ -413,6 +451,7 @@ class GalleryActivity : Activity() {
                 all.clear(); all.addAll(found)
                 if (plMode) return@post
                 if (all.isEmpty()) Toast.makeText(this, t("nothing"), Toast.LENGTH_LONG).show()
+                if (current != null && all.none { it.bucket == current }) current = null
                 val cur = current
                 if (showingAllVideos) showAllVideos() else if (cur != null) showItems(cur) else showFolders()
             }
@@ -599,6 +638,7 @@ class GalleryActivity : Activity() {
     }
 
     private fun onRow(r: Row, cell: View? = null) {
+        if (selecting) { toggleSelect(r); return }
         saveScroll()
         if (r.isAllVideos) { showAllVideos(); return }
         r.bucket?.let { showItems(it); return }
@@ -614,7 +654,9 @@ class GalleryActivity : Activity() {
     }
 
     private fun onRowLong(r: Row) {
-        if (!plMode || pickFor != null) return; val p = r.pl ?: return
+        if (pickFor != null) return
+        if (!plMode) { if (!r.isAllVideos) startSelect(r); return }
+        val p = r.pl ?: return
         if (r.idx < 0) AlertDialog.Builder(this).setTitle(p).setItems(arrayOf(t("play_all"), t("rename"), t("delete"))) { _, w ->
             when (w) { 0 -> playPlaylist(p, 0); 1 -> askRename(p); 2 -> askDelete(p) }
         }.show()
@@ -623,7 +665,140 @@ class GalleryActivity : Activity() {
         }.show()
     }
 
+    // Multi-select: long press a video or folder
+    private fun idsOf(r: Row): List<Long> {
+        val item = r.item
+        if (item != null) return listOf(item.id)
+        val b = r.bucket ?: return emptyList()
+        return all.filter { it.bucket == b }.map { it.id }
+    }
+
+    private fun isChosen(r: Row): Boolean {
+        val ids = idsOf(r)
+        return ids.isNotEmpty() && selected.containsAll(ids)
+    }
+
+    private fun startSelect(r: Row) {
+        if (selecting) { toggleSelect(r); return }
+        selecting = true; selected.clear()
+        topNormal.visibility = View.GONE; topSelect.visibility = View.VISIBLE
+        bar.visibility = View.GONE; selectBar.visibility = View.VISIBLE
+        toggleSelect(r)
+    }
+
+    private fun toggleSelect(r: Row) {
+        val ids = idsOf(r)
+        if (ids.isEmpty()) return
+        if (selected.containsAll(ids)) selected.removeAll(ids.toSet()) else selected.addAll(ids)
+        refreshSelection()
+    }
+
+    private fun selectAll() {
+        val ids = rows.filter { !it.isAllVideos }.flatMap { idsOf(it) }
+        if (selected.containsAll(ids)) selected.clear() else selected.addAll(ids)
+        refreshSelection()
+    }
+
+    private fun refreshSelection() {
+        selectCount.text = "${selected.size} ${t("selected")}"
+        rowAdapter.notifyDataSetChanged()
+    }
+
+    private fun endSelect() {
+        if (!selecting) return
+        selecting = false; selected.clear()
+        topSelect.visibility = View.GONE; topNormal.visibility = View.VISIBLE
+        selectBar.visibility = View.GONE; bar.visibility = View.VISIBLE
+        rowAdapter.notifyDataSetChanged()
+    }
+
+    private fun reload() { saveScroll(); loaded = false; load() }
+
+    private fun shareSelected() {
+        if (selected.isEmpty()) return
+        if (selected.size > 100) { toast(t("too_many")); return }
+        val uris = ArrayList(selected.map { FileOps.uri(isAudio, it) })
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = if (isAudio) "audio/*" else "video/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            val clip = android.content.ClipData.newRawUri("", uris[0])
+            for (u in uris.drop(1)) clip.addItem(android.content.ClipData.Item(u))
+            clipData = clip
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, t("share")))
+    }
+
+    // Android 10 and older need the storage write permission
+    private fun canWrite(): Boolean {
+        if (Build.VERSION.SDK_INT >= 30) return true
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true
+        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 8)
+        return false
+    }
+
+    private fun deleteSelected() {
+        if (selected.isEmpty() || !canWrite()) return
+        val ids = selected.toList()
+        val audio = isAudio
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Android shows its own confirmation
+            try {
+                val request = MediaStore.createDeleteRequest(contentResolver, ids.map { FileOps.uri(audio, it) })
+                startIntentSenderForResult(request.intentSender, 201, null, 0, 0, 0)
+            } catch (_: Exception) { toast(t("failed_n")) }
+            return
+        }
+        AlertDialog.Builder(this).setMessage("${t("delete")} ${ids.size}?")
+            .setPositiveButton(t("delete")) { _, _ -> runJob(ids.size) { FileOps.delete(applicationContext, audio, ids) } }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+
+    private fun chooseFolder(move: Boolean) {
+        if (selected.isEmpty()) return
+        if (Build.VERSION.SDK_INT < 29 || move) { if (!canWrite()) return }
+        val ids = selected.toList()
+        val folders = FileOps.folders(this, isAudio)
+        val labels = arrayOf("+ " + t("new_folder")) + folders.map { it.trimEnd('/').removePrefix("/storage/emulated/0/") }.toTypedArray()
+        AlertDialog.Builder(this).setTitle(t(if (move) "move_to" else "copy_to")).setItems(labels) { _, w ->
+            if (w == 0) askName("new_folder", "") { n ->
+                if (n.isNotEmpty()) startTransfer(ids, FileOps.newFolder(isAudio, n), move)
+            } else startTransfer(ids, folders[w - 1], move)
+        }.show()
+    }
+
+    private fun startTransfer(ids: List<Long>, folder: String, move: Boolean) {
+        if (move && Build.VERSION.SDK_INT >= 30) {
+            waitingIds = ids; waitingFolder = folder
+            try {
+                val request = MediaStore.createWriteRequest(contentResolver, ids.map { FileOps.uri(isAudio, it) })
+                startIntentSenderForResult(request.intentSender, 202, null, 0, 0, 0)
+            } catch (_: Exception) { toast(t("failed_n")) }
+            return
+        }
+        runTransfer(ids, folder, move)
+    }
+
+    private fun runTransfer(ids: List<Long>, folder: String, move: Boolean) {
+        val audio = isAudio
+        runJob(ids.size) { FileOps.transfer(applicationContext, audio, ids, folder, move) }
+    }
+
+    private fun runJob(total: Int, job: () -> Int) {
+        val wait = AlertDialog.Builder(this).setMessage(t("wait")).setCancelable(false).show()
+        Thread {
+            val ok = job()
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                wait.dismiss()
+                toast("$ok ${t("done_n")}" + if (ok < total) ", ${total - ok} ${t("failed_n")}" else "")
+                endSelect(); reload()
+            }
+        }.start()
+    }
+
     private fun handleBack() {
+        if (selecting) { endSelect(); return }
         if (pickFor != null) {
             if (current != null || showingAllVideos) { saveScroll(); showFolders() } else finishPick(false)
             return
