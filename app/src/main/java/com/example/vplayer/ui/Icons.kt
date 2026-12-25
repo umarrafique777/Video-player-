@@ -20,6 +20,7 @@ object Ic {
         "settings" to "M4 7H10 M14 7H20 M10 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 17H8 M12 17H20 M8 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
         "copy" to "M9 9H20V20H9Z M15 9V4H4V15H9",
         "move" to "M3 6Q3 5 4 5H9L11 7H20Q21 7 21 8V18Q21 19 20 19H4Q3 19 3 18Z M8 13H16 M13 10L16 13L13 16",
+        "more" to "M12 5h.1 M12 12h.1 M12 19h.1",
         "aspect" to "M4 6H20Q21 6 21 7V17Q21 18 20 18H4Q3 18 3 17V7Q3 6 4 6Z M7 12V9H10 M17 12V15H14",
         "info" to "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 11V17 M12 7.5h.1",
         "add" to "M12 5V19 M5 12H19",
